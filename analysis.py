@@ -37,7 +37,17 @@ class Options:
 
 def parse_dt(text: str) -> datetime | None:
     text = str(text or "").strip()
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d"):
+    for fmt in (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+        "%Y/%m/%d",
+        "%Y.%m.%d %H:%M:%S",
+        "%Y.%m.%d %H:%M",
+        "%Y.%m.%d",
+    ):
         try:
             return datetime.strptime(text, fmt)
         except ValueError:
@@ -104,6 +114,12 @@ def orient(result: dict, my_id: str) -> dict:
     price = float(result.get("参考价格", 0) or 0)
     ref = float(result.get("本商品价格", 0) or 0)
     ratio = round((price - ref) / ref * 100, 2) if ref else 0.0
+    if price == ref:
+        status = "竞品价格相同"
+    elif price < ref:
+        status = "本商品比参考竞品便宜 {:.2f} 元".format(ref - price)
+    else:
+        status = "本商品比参考竞品贵 {:.2f} 元".format(price - ref)
     flipped = dict(result)
     flipped.update(
         {
@@ -113,8 +129,9 @@ def orient(result: dict, my_id: str) -> dict:
             "参考商品标题": result.get("商品标题", ""),
             "本商品价格": result.get("参考价格", ""),
             "参考价格": result.get("本商品价格", ""),
-            "价格差额(本商品-参考)": "{:.2f}".format(price - ref),
+            "价格差额(本商品-参考)": "{:+.2f}".format(price - ref),
             "差价比例(%)": "{:+.2f}".format(ratio),
+            "比较结果": status,
             "本次采集时间": result.get("参考采集时间", ""),
             "参考采集时间": result.get("本次采集时间", ""),
         }
@@ -149,6 +166,18 @@ def gate(results: list[dict], records: list[dict], options: Options, batch_keys:
 
         a = _record_of(row, "self", index)
         b = _record_of(row, "other", index)
+        # 0) 上游自己已经判定「跳过」的比较（型号/规格不一致），不能再标成可用
+        if "跳过" in str(row.get("比较结果", "")):
+            row["可比性"] = DIFFERENT
+            row["可比性说明"] = row.get("比较结果", "")
+            row["条件说明"] = condition_note(a, b)
+            row["时间差(小时)"] = "—"
+            row["本轮新增"] = False
+            row["资格"] = EXCLUDED
+            row["排除原因"] = str(row.get("比较结果", "")) or "上游判定不可比"
+            excluded.append(row)
+            continue
+
         status, reason = comparability(a, b)
         row["可比性"] = status
         row["可比性说明"] = reason
@@ -210,7 +239,7 @@ def my_position(decisions: list[dict], my_id: str) -> dict | None:
     if not mine:
         return None
 
-    my_price = float(mine[0].get("本商品价格", 0) or 0)
+    my_price = None
     # 只认同类型的比较：历史行是「我 vs 昨天的我」，拿它当竞品会得出反向结论。
     rivals = [
         r
@@ -218,8 +247,9 @@ def my_position(decisions: list[dict], my_id: str) -> dict | None:
         if r["资格"] == ELIGIBLE and r.get("比较类型") == "竞品横向比价"
     ]
     if not rivals:
+        fallback = next((float(r.get("本商品价格", 0) or 0) for r in mine if r.get("比较类型") == "竞品横向比价"), None)
         return {
-            "我的价": my_price,
+            "我的价": fallback if fallback is not None else float(mine[0].get("本商品价格", 0) or 0),
             "最低可比竞品价": None,
             "差额": None,
             "差价比例": None,
@@ -228,6 +258,8 @@ def my_position(decisions: list[dict], my_id: str) -> dict | None:
 
     best = min(rivals, key=lambda r: float(r.get("参考价格", 0) or 0))
     rival_price = float(best.get("参考价格", 0) or 0)
+    # 我的价必须取自同一条比较行：用 mine[0] 会拿到更早那次采价的价，结论直接反了。
+    my_price = float(best.get("本商品价格", 0) or 0)
     gap = my_price - rival_price
     ratio = gap / rival_price * 100 if rival_price else 0.0
     return {
@@ -237,6 +269,8 @@ def my_position(decisions: list[dict], my_id: str) -> dict | None:
         "差价比例": ratio,
         "候选数": len(rivals),
         "竞品编号": best.get("参考商品编号", ""),
+        "条件说明": best.get("条件说明", ""),
+        "采集时间": best.get("本次采集时间", ""),
     }
 
 

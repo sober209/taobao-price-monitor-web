@@ -122,9 +122,57 @@ def run_demo_e2e() -> None:
     check("没有大模型章节时明确标注", "规则驱动版" in report)
 
 
+def run_regression_tests() -> None:
+    """这四条是 Codex 用反例点出来的漏洞，专门防止「改着改着又漏了」。"""
+    print("[反例回归]")
+
+    # 1) 一条好记录 + 一条坏记录，整体必须不通过
+    header = ",".join(preflight.REQUIRED_FIELDS + ["商品标题"])
+    good = "A1,9490,2026-12-01 09:00,iPhone 17 Pro,256G,到手价,演示"
+    bad = "A2,不是价格,2026-12-01 09:00,iPhone 17 Pro,256G,到手价,演示"
+    mixed = preflight.inspect_csv((header + "\n" + good + "\n" + bad).encode("utf-8-sig"))
+    check("好坏混排的文件整份不通过", mixed.ok is False, mixed.summary())
+
+    # 2) 我的价必须取「同一条比较行」，不能取更早那次采价
+    idx = 0
+    base = dict(
+        {"商品标题": "iPhone 17 Pro", "手机型号": "iPhone 17 Pro", "商品规格": "256G",
+         "价格类型": "到手价", "竞品分组": "手机", "商品网址": "", "数据来源": "演示"}
+    )
+    rows = [
+        _row(商品编号="001", 商品价格="1000", 采集时间="2026-12-01 08:00", **base),
+        _row(商品编号="001", 商品价格="950", 采集时间="2026-12-01 09:00", **base),
+        _row(商品编号="001", 商品价格="900", 采集时间="2026-12-01 10:00", **base),
+        _row(商品编号="002", 商品价格="920", 采集时间="2026-12-01 10:00", **base),
+    ]
+    results = monitor.compare_records(rows, 5.0)
+    gate = analysis.gate(results, rows, analysis.Options(my_id="001", window_hours=24))
+    pos = analysis.my_position(gate["decisions"], "001")
+    check("我的价取自同一条比较行（900 而不是 950）", pos and pos["我的价"] == 900.0, str(pos))
+    check("此时结论是我比竞品便宜 20 元", pos and round(pos["差额"], 2) == -20.00, str(pos))
+
+    # 3) 上游判「跳过」的比较，不能算作依据
+    skipped = dict(results[0])
+    skipped.update({"比较结果": "跳过历史比较：手机型号不一致", "参考商品编号": "009"})
+    g2 = analysis.gate([skipped], rows, analysis.Options(my_id="001", window_hours=24))
+    check("上游跳过的比较被排除", len(g2["excluded"]) == 1 and not g2["decisions"], str(g2["stats"]))
+
+    # 4) 翻转方向后，文字结论与数字方向一致
+    flipped = analysis.orient(
+        {"比较类型": "竞品横向比价", "商品编号": "002", "参考商品编号": "001",
+         "本商品价格": "920.00", "参考价格": "900.00", "价格差额(本商品-参考)": "+20.00",
+         "差价比例(%)": "+2.22", "比较结果": "本商品比参考竞品贵 20.00 元",
+         "本次采集时间": "t2", "参考采集时间": "t1"},
+        "001",
+    )
+    check("翻转后差额方向正确", flipped["价格差额(本商品-参考)"] == "-20.00", str(flipped.get("价格差额(本商品-参考)")))
+    check("翻转后文字与我方立场一致", "便宜" in flipped["比较结果"], flipped["比较结果"])
+
+
 if __name__ == "__main__":
     run_preflight_tests()
     run_gate_tests()
     run_demo_e2e()
+    run_regression_tests()
     print("\n通过 {} 条，失败 {} 条".format(PASS, FAIL))
     sys.exit(0 if FAIL == 0 else 1)

@@ -166,7 +166,8 @@ def inspect_csv(raw: bytes) -> Preflight:
         else:
             result.valid_rows += 1
 
-    result.ok = result.valid_rows > 0 and not result.missing_columns
+    # 有任何一行不合格就整体不通过：一条好记录 + 一条坏记录也能算出「看起来正常」的假日报。
+    result.ok = result.valid_rows > 0 and result.invalid_rows == 0 and not result.missing_columns
     return result
 
 
