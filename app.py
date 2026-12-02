@@ -122,6 +122,49 @@ def parse_metrics(report: str) -> dict:
     return {k.strip(): v for k, v in found}
 
 
+def _param(name: str, default: str = "") -> str:
+    """读网址参数；Streamlit 存的是 list 或 str，这里统一成 str。"""
+    try:
+        raw = st.query_params.get(name, default)
+    except Exception:  # noqa: BLE001 - 老版本没有 query_params
+        return default
+    if isinstance(raw, list):
+        return raw[0] if raw else default
+    return raw or default
+
+
+def _remembered() -> dict:
+    """刷新前的设置：优先网址参数，其次 secrets，最后内置默认值。"""
+    keep = _param("keep") == "1"
+    return {
+        "keep": keep,
+        "key": _param("key") if keep else "",
+        "base": _param("base") or _secret("OPENAI_BASE_URL", "https://api.openclawplan.com/v1"),
+        "model": _param("model") or _secret("OPENAI_MODEL", "gpt-5.4"),
+    }
+
+
+def _persist(keep: bool, key: str, base: str, model: str) -> None:
+    """把当前设置写回网址参数，刷新后还在。
+
+    Base URL 和模型名不含密钥，永远记住；Key 只有勾了「记住」才写，
+    因为网址会留在浏览器历史、也可能被复制给别人。
+    """
+    want = {"keep": "1" if keep else "0", "base": (base or "").strip(), "model": (model or "").strip()}
+    if keep and key.strip():
+        want["key"] = key.strip()
+    now = {k: _param(k) for k in ("keep", "base", "model", "key")}
+    if all(want.get(k, "") == now.get(k, "") for k in ("keep", "base", "model", "key")):
+        return
+    try:
+        for k, v in want.items():
+            st.query_params[k] = v
+        if not keep:
+            st.query_params.pop("key", None)
+    except Exception:  # noqa: BLE001 - 失败就算了，不打断主流程
+        pass
+
+
 def main() -> None:
     ui.inject()
     ui.hero(
@@ -138,11 +181,23 @@ def main() -> None:
         st.divider()
         st.subheader("大模型（可选）")
         st.caption("不填也能跑：走本地规则生成摘要，只是没有「人话版分析」。")
-        api_key = st.text_input("API Key", type="password", value=_secret("OPENAI_API_KEY"))
-        base_url = st.text_input(
-            "Base URL", value=_secret("OPENAI_BASE_URL", "https://api.openclawplan.com/v1")
+
+        saved = _remembered()
+        api_key = st.text_input("API Key", type="password", value=saved["key"])
+        keep = st.checkbox(
+            "在这台电脑记住设置",
+            value=saved["keep"],
+            help="把 Base URL、模型名（勾选后还有 Key）写进网址参数，刷新不用重填。"
+            "公用电脑不要勾。",
         )
-        model = st.text_input("模型名", value=_secret("OPENAI_MODEL", "gpt-5.4"))
+        base_url = st.text_input("Base URL", value=saved["base"])
+        model = st.text_input("模型名", value=saved["model"])
+        _persist(keep, api_key, base_url, model)
+        if st.button("清除已保存的设置", use_container_width=True):
+            for k in ("keep", "key", "base", "model"):
+                st.query_params.pop(k, None)
+            st.rerun()
+
         st.divider()
         st.caption("历史库不是必须的。第二次上传时带上它，才能比出「同一商品跨天降了多少」。")
 
