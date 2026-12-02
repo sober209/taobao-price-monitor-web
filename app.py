@@ -225,21 +225,30 @@ def _remembered() -> dict:
 
 
 def _persist(keep: bool, base: str, model: str) -> None:
-    """把「Base URL + 模型名」写回网址参数，刷新后还在。
+    """勾了「记住」才把 Base URL 和模型名写进网址；不勾就一个参数都不留。
 
-    只写这两项：不含任何密钥。Key 只活在本次会话里。
+    原则：地址栏是给 HR 看的。默认打开就该是干净的一行，
+    只有使用者主动勾选，才允许出现 `?base=…&model=…`。
     """
-    want = {
-        "keep": "1" if keep else "0",
-        "base": _safe_base(base, ""),
-        "model": (model or "").strip(),
-    }
-    now = {k: _param(k) for k in ("keep", "base", "model")}
-    changed = not all(want.get(k, "") == now.get(k, "") for k in ("keep", "base", "model"))
     try:
-        if _param("key"):
+        if _param("key"):  # 历史遗留的密钥参数，任何时候都抹掉
             st.query_params.pop("key", None)
-        if not changed:
+
+        if not keep:
+            dropped = False
+            for k in ("keep", "base", "model"):
+                if _param(k):
+                    st.query_params.pop(k, None)
+                    dropped = True
+            return
+
+        want = {
+            "keep": "1",
+            "base": _safe_base(base, ""),
+            "model": (model or "").strip(),
+        }
+        now = {k: _param(k) for k in ("keep", "base", "model")}
+        if all(want.get(k, "") == now.get(k, "") for k in ("keep", "base", "model")):
             return
         for k, v in want.items():
             st.query_params[k] = v
