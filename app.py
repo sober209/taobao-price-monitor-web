@@ -94,6 +94,7 @@ def run_demo(threshold: float, api_key: str, base_url: str, model: str) -> dict:
         second["report"],
     )
     second["ai_text"], second["ai_error"] = ai_text, ai_error
+    second["source"] = "内置演示（两天模拟数据）"
     return second
 
 
@@ -140,13 +141,48 @@ def run_analysis(
         "error": error,
         "changes_bytes": changes.read_bytes() if changes.exists() else b"",
         "db_bytes": db_path.read_bytes() if db_path.exists() else b"",
+        "rows_total": _count_rows(csv_bytes),
     }
+
+
+def _count_rows(csv_bytes: bytes) -> int | None:
+    """数一下 CSV 有多少条数据行（不算表头），用来显示「有几条被跳过」。"""
+    for enc in ("utf-8-sig", "utf-8", "gb18030", "cp936"):
+        try:
+            text = csv_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        return None
+    lines = [x for x in text.splitlines() if x.strip()]
+    return max(len(lines) - 1, 0) if lines else 0
 
 
 def parse_metrics(report: str) -> dict:
     """从日报头部的 bullet 里取数字，用来渲染 KPI 卡片。"""
     found = re.findall(r"^-\s*([^：\n]+)：\s*(\d+)\s*$", report, flags=re.MULTILINE)
     return {k.strip(): v for k, v in found}
+
+
+def meta_line(result: dict) -> str:
+    """一行交代清楚：数据从哪来、什么时候采的、有几条没算进去。"""
+    report = result.get("report", "")
+    hit = re.search(r"生成时间：\s*([\d\-: ]+)", report)
+    generated = hit.group(1).strip() if hit else "—"
+    metrics = parse_metrics(report)
+    valid = metrics.get("本次 CSV 有效记录数", "—")
+    total = result.get("rows_total")
+    parts = [
+        f"数据来源：{result.get('source', '—')}",
+        f"采集时间：{generated}",
+        f"有效记录：{valid}/{total if total is not None else '—'}",
+    ]
+    if isinstance(total, int) and str(valid).isdigit():
+        skipped = total - int(valid)
+        if skipped > 0:
+            parts.append(f"跳过：{skipped} 条")
+    return " · ".join(parts)
 
 
 def _param(name: str, default: str = "") -> str:
@@ -206,7 +242,7 @@ def main() -> None:
     ui.inject()
     ui.hero(
         "淘宝手机竞品价格监控",
-        "上传一份采价表，自动算出跨天降价和竞品价差。",
+        "上传一份采价表，自动算出跨天降价和竞品价差。不抓淘宝，也不登录任何平台。",
     )
 
     with st.sidebar:
@@ -286,6 +322,7 @@ def main() -> None:
                     result["report"],
                 )
                 result["ai_text"], result["ai_error"] = ai_text, ai_error
+                result["source"] = f"上传文件：{price_file.name}"
             st.session_state["result"] = result
 
     result = st.session_state.get("result")
@@ -302,6 +339,7 @@ def main() -> None:
         ("本次有效记录", metrics.get("本次 CSV 有效记录数", "—"), "条"),
         ("累计采价记录", metrics.get("历史库累计采价记录数", "—"), "条"),
     ])
+    st.caption(meta_line(result))
 
     body = result["report"]
     ai_text = result.get("ai_text", "")
