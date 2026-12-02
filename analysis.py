@@ -356,6 +356,88 @@ def _basis_text(row: dict) -> str:
     return "，".join(bits)
 
 
+def cost_at(economics: dict, my_id: str, at: str) -> dict:
+    """取「在 at 这个时点有效」的成本：≤ at 的最近一条，而不是文件里第一条。
+
+    只上传竞品、不填自己成本时返回 {}，让上层明确说"不知道成本"。
+    """
+    if not economics or not my_id:
+        return {}
+    at = str(at or "").strip()
+    candidates = [
+        (key[1], value)
+        for key, value in economics.items()
+        if key[0] == my_id and value.get("成本价")
+    ]
+    if not candidates:
+        return {}
+    if at:
+        valid = [item for item in candidates if item[0] <= at]
+        if valid:
+            return max(valid, key=lambda item: item[0])[1]
+        return {}
+    return max(candidates, key=lambda item: item[0])[1]
+
+
+def decision_card(gate_result: dict, my_id: str, economics: dict | None = None, min_profit: float = 0.0) -> dict:
+    """跟价决策卡：由程序算「跟不跟、建议价、底价、跟了每台还剩多少」。
+
+    AI 只负责解释这张卡，不负责定价——这是它一直"不专业"的根因。
+    """
+    pos = my_position(gate_result.get("decisions") or [], my_id)
+    card = {
+        "可判定": False,
+        "结论": "不能判定",
+        "原因": "",
+        "我的价": None,
+        "竞品价": None,
+        "成本": None,
+        "底价": None,
+        "建议价": None,
+        "当前每台": None,
+        "跟价后每台": None,
+        "当前毛利率": None,
+        "跟价后毛利率": None,
+    }
+    if not my_id:
+        card["原因"] = "还没填「我经营的商品编号」。"
+        return card
+    if not pos or not pos.get("我的价"):
+        card["原因"] = "本次没有可作为依据的可比竞品。"
+        return card
+    card["我的价"] = pos["我的价"]
+    card["竞品价"] = pos.get("最低可比竞品价")
+    info = cost_at(economics or {}, my_id, pos.get("采集时间", ""))
+    cost = info.get("成本价")
+    if not cost:
+        card["原因"] = "没有成本价，算不出底价，也无法判断该不该跟。"
+        return card
+    floor = float(cost) + float(min_profit or 0)
+    card.update({"可判定": True, "成本": float(cost), "底价": floor})
+    now = pos["我的价"]
+    card["当前每台"] = now - cost
+    card["当前毛利率"] = (now - cost) / now * 100 if now else None
+    rival = card["竞品价"]
+    if rival is None:
+        card["原因"] = "没有可比竞品价。"
+        return card
+    if rival >= floor:
+        card["结论"] = "跟"
+        card["建议价"] = rival
+        card["跟价后每台"] = rival - cost
+        card["跟价后毛利率"] = (rival - cost) / rival * 100 if rival else None
+        card["原因"] = "跟到竞品价仍高于底价（成本 {} + 最低每台利润 {:.2f}）。".format(
+            "{:.2f}".format(cost), float(min_profit or 0)
+        )
+    else:
+        card["结论"] = "不跟"
+        card["建议价"] = floor
+        card["跟价后每台"] = floor - cost
+        card["跟价后毛利率"] = (floor - cost) / floor * 100 if floor else None
+        card["原因"] = "跟到竞品价会低于底价，最多只能降到 {:.2f} 元。".format(floor)
+    return card
+
+
 def describe(gate_result: dict, my_id: str, economics: dict | None = None) -> str:
     """给 AI 的一段事实说明：只用可决策的数据，明确哪些被排除。"""
     stats = gate_result["stats"]
@@ -383,18 +465,7 @@ def describe(gate_result: dict, my_id: str, economics: dict | None = None) -> st
             lines.append("我经营的商品 {}：本次没有可作为依据的可比竞品。".format(my_id))
 
         # 成本与库存：有就给具体价位，没有就明确说「只能给方向」
-        info = {}
-        if economics and pos:
-            info = economics.get((my_id, str(pos.get("采集时间", "")).strip()), {}) or {}
-            if not info.get("成本价"):
-                info = next(
-                    (
-                        value
-                        for key, value in economics.items()
-                        if key[0] == my_id and value.get("成本价")
-                    ),
-                    {},
-                )
+        info = cost_at(economics or {}, my_id, pos.get("采集时间", "")) if pos else {}
         cost = (info or {}).get("成本价")
         stock = (info or {}).get("库存")
         if pos and pos.get("我的价"):
@@ -417,6 +488,19 @@ def describe(gate_result: dict, my_id: str, economics: dict | None = None) -> st
                     )
                 if stock is not None:
                     lines.append("我的库存 {} 台。".format(stock))
+                card = decision_card(gate_result, my_id, economics)
+                if card.get("可判定"):
+                    lines.append(
+                        "程序算出的跟价结论：{}。建议价 {} 元，底价 {} 元；跟价后每台毛利 {} 元（{}），"
+                        "比现在每台少 {} 元。这个结论由代码算，你只负责解释它、不要自己另定一个价。".format(
+                            card["结论"],
+                            "{:.2f}".format(card["建议价"]),
+                            "{:.2f}".format(card["底价"]),
+                            "{:.2f}".format(card["跟价后每台"]),
+                            "{:.1f}%".format(card["跟价后毛利率"]),
+                            "{:.2f}".format(card["当前每台"] - card["跟价后每台"]),
+                        )
+                    )
             else:
                 lines.append("我这次没有提供成本价和库存，所以只能给方向性建议，给不出具体降到多少、能撑几天。")
     if gate_result["excluded"]:

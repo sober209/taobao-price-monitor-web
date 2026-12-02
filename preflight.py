@@ -227,7 +227,10 @@ def economics(raw: bytes) -> dict[tuple[str, str], dict]:
         if "库存" in pos and pos["库存"] < len(row):
             text = row[pos["库存"]].strip().replace(",", "")
             try:
-                info["库存"] = int(float(text))
+                raw_stock = float(text)
+                # inf / nan / 负数 一律当没填，避免 int(inf) 抛 OverflowError、负数冒充库存
+                if math.isfinite(raw_stock) and raw_stock >= 0:
+                    info["库存"] = int(round(raw_stock))
             except ValueError:
                 pass
         result[(pid, moment)] = info

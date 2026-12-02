@@ -328,6 +328,14 @@ def main() -> None:
             help="两次采价相隔超过这个窗口，就不放在一起比——跨周的价差多半不是同一个促销条件。",
         )
         st.caption("被时间窗、促销条件排除的数据仍然可以看，但不会被当成调价依据。")
+        min_profit = st.number_input(
+            "最低每台利润（元）",
+            min_value=0.0,
+            max_value=100000.0,
+            value=0.0,
+            step=50.0,
+            help="底价 = 成本价 + 这个数。填 0 就是「不亏就行」；填 200 就是「每台至少赚 200 才跟」。",
+        )
 
         st.divider()
         st.subheader("大模型（可选）")
@@ -364,10 +372,13 @@ def main() -> None:
         st.caption("历史库不是必须的。第二次上传时带上它，才能比出「同一商品跨天降了多少」。")
 
     if st.button("▶ 一键演示（内置两天模拟数据）", type="primary"):
+        demo_id = my_id or "001"
         with st.spinner("跑第一天 → 第二天，做历史比价和竞品横比…"):
             result = run_demo(
-                threshold, api_key.strip(), base_url.strip(), model.strip()
+                threshold, api_key.strip(), base_url.strip(), model.strip(), demo_id, window
             )
+        # 只在用户没填编号时，才由演示代填，并在界面上说明
+        result["demo_id"] = demo_id if not my_id else ""
         st.session_state["result"] = result
 
     st.markdown(
@@ -481,13 +492,19 @@ def main() -> None:
         ])
     st.caption(meta_line(result))
 
+    # 演示没人填编号时，默认拿 001 当「我经营的商品」，否则决策链整段看不到；
+    # 这只是演示默认值，会在界面上标明，不会偷偷替换用户填的编号。
+    active_id = my_id or (result.get("demo_id") or "")
+    if result.get("demo_id"):
+        st.caption("演示里默认把 **001** 当作「你经营的商品」；填自己的编号会覆盖它。")
+
     # ---------- 决策层：我的位置 / 本次待办 / 资格明细 ----------
     if gate.get("error"):
         st.caption("决策层降级（不影响上面的规则日报）：" + gate["error"])
-    elif not my_id:
+    elif not active_id:
         st.caption("在左侧填「我经营的商品编号」，这里会给出你和竞品的价差；现在只做中立横向对比。")
 
-    pos = analysis.my_position(decisions, my_id)
+    pos = analysis.my_position(decisions, active_id)
     if pos:
         st.markdown('<p class="row-label">我的位置</p>', unsafe_allow_html=True)
         c1, c2, c3 = st.columns(3)
@@ -509,7 +526,7 @@ def main() -> None:
                     r.get("条件说明", "")
                     for r in decisions
                     if r.get("比较类型") == "竞品横向比价"
-                    and str(r.get("商品编号", "")) == my_id
+                    and str(r.get("商品编号", "")) == active_id
                     and str(r.get("参考商品编号", "")) == str(pos.get("竞品编号", ""))
                     and r.get("条件说明")
                 ),
@@ -519,13 +536,9 @@ def main() -> None:
                 st.caption("渠道/备注差异（只作提示，不影响可比性）：" + note)
 
     # 成本与库存：有就换算毛利，没有就明说——这决定 AI 能不能给具体价位。
-    eco_index = result.get("economics") or {}
-    eco = None
-    if pos and my_id:
-        eco = eco_index.get((my_id, str(pos.get("采集时间", "")).strip()))
-        if not (eco or {}).get("成本价"):
-            eco = next((v for k, v in eco_index.items() if k[0] == my_id and v.get("成本价")), None)
-    if pos and eco and eco.get("成本价") and pos.get("我的价"):
+    economics = result.get("economics") or {}
+    eco = analysis.cost_at(economics, active_id, pos.get("采集时间", "")) if pos else {}
+    if pos and eco.get("成本价") and pos.get("我的价"):
         cost = eco["成本价"]
         margin = (pos["我的价"] - cost) / pos["我的价"] * 100
         stock = eco.get("库存")
@@ -537,7 +550,26 @@ def main() -> None:
     elif pos:
         st.caption("这份表没填「成本价 / 库存」，所以只能给方向性建议，给不出「降到多少还有毛利」。")
 
-    todos = analysis.todo_items(decisions, my_id)
+    # ---------- 跟价决策卡：结论由程序算，AI 只负责解释 ----------
+    card = analysis.decision_card(gate, active_id, economics, min_profit)
+    if active_id:
+        st.markdown('<p class="row-label">跟价决策</p>', unsafe_allow_html=True)
+        if card["可判定"]:
+            ui.kpis([
+                ("结论", card["结论"], ""),
+                ("建议价", "{:.0f}".format(card["建议价"]), "元"),
+                ("底价", "{:.0f}".format(card["底价"]), "元"),
+                ("跟价后每台", "{:.0f}".format(card["跟价后每台"]), "元"),
+            ])
+            st.caption(
+                "{} 现在每台 {:.0f} 元 → 跟价后每台 {:.0f} 元，少赚 {:.0f} 元/台。".format(
+                    card["原因"], card["当前每台"], card["跟价后每台"], card["当前每台"] - card["跟价后每台"]
+                )
+            )
+        else:
+            st.caption("还不能判定：" + card["原因"])
+
+    todos = analysis.todo_items(decisions, active_id)
     if todos:
         st.markdown('<p class="row-label">本次待办</p>', unsafe_allow_html=True)
         for item in todos:

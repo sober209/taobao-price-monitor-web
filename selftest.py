@@ -190,10 +190,41 @@ def run_regression_tests() -> None:
     ).encode("utf-8-sig")
     eco = preflight.economics(eco_csv)
     check("成本价与库存被读出来", eco.get(("A", "2026-12-02 09:00"), {}).get("成本价") == 800.0, str(eco))
-    text_with = analysis.describe(g3, "A", eco)
+    # 成本只在「该时点之前」有效：这里把成本记在更早的 12-01，验证能被取到
+    eco_earlier = {("A", "2026-12-01 08:00"): {"成本价": 800.0, "库存": 30}}
+    text_with = analysis.describe(g3, "A", eco_earlier)
     check("有成本时给出毛利", "毛利" in text_with, text_with[:200])
     text_without = analysis.describe(g3, "A", {})
     check("没有成本时明说只能给方向", "方向性建议" in text_without, text_without[:200])
+
+    # 7) 跟价决策卡：结论必须由程序算，不能只给文字
+    rows4 = [
+        _row(商品编号="001", 商品价格="9490", 采集时间="2026-12-02 09:00", **base),
+        _row(商品编号="002", 商品价格="9399", 采集时间="2026-12-02 09:00", **base),
+    ]
+    res4 = monitor.compare_records(rows4, 5.0)
+    g4 = analysis.gate(res4, rows4, analysis.Options(my_id="001", window_hours=24))
+    eco4 = {("001", "2026-12-02 09:00"): {"成本价": 8600.0, "库存": 40}}
+    c1 = analysis.decision_card(g4, "001", eco4, 0)
+    check("跟价卡：竞品价高于成本 → 结论「跟」", c1["结论"] == "跟" and abs(c1["建议价"] - 9399) < 0.01, str(c1))
+    check("跟价卡：跟价后每台 = 竞品价 − 成本 = 799", abs(c1["跟价后每台"] - 799) < 0.01, str(c1))
+    c2 = analysis.decision_card(g4, "001", eco4, 1000)
+    check("跟价卡：底价高于竞品价 → 结论「不跟」且建议价=底价",
+          c2["结论"] == "不跟" and abs(c2["建议价"] - 9600) < 0.01, str(c2))
+    c3 = analysis.decision_card(g4, "001", {}, 0)
+    check("跟价卡：没有成本 → 不能判定", c3["可判定"] is False, str(c3))
+    check("成本按时间取最近一条（不超过该时点）",
+          analysis.cost_at({("A", "2026-12-01 08:00"): {"成本价": 700.0},
+                            ("A", "2026-12-03 08:00"): {"成本价": 900.0}}, "A", "2026-12-02 09:00")["成本价"] == 700.0)
+
+    # 8) 库存 inf 不能把程序弄崩（Codex 点出的 OverflowError）
+    bad = ("商品编号,商品价格,采集时间,手机型号,商品规格,价格类型,成本价,库存\n"
+           "A,100,2026-12-02 09:00,iPhone,256G,到手价,80,inf\n").encode("utf-8-sig")
+    try:
+        e2 = preflight.economics(bad)
+        check("库存 inf 不崩溃且视为未填", e2[("A", "2026-12-02 09:00")]["库存"] is None, str(e2))
+    except Exception as exc:  # noqa: BLE001
+        check("库存 inf 不崩溃且视为未填", False, f"{type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":
