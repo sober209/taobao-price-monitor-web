@@ -29,11 +29,21 @@ CSS = f"""
     padding: 4.4rem 1.5rem 6rem !important;
 }}
 
-html, body, .stApp, [class*="st-"] {{
+html, body {{ background: var(--bg); }}
+body, p, li, span, label, input, textarea, select, button,
+h1, h2, h3, h4, h5, h6, .hero, .kpi {{
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
                  "Helvetica Neue", "Microsoft YaHei", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     color: var(--ink);
+}}
+
+/* 图标字体不能被上面的字体规则覆盖，否则会露出文字（upload → "upload"） */
+[data-testid="stIconMaterial"],
+span[class*="material-symbols"],
+.material-symbols-rounded {{
+    font-family: "Material Symbols Rounded", "Material Icons" !important;
+    font-feature-settings: "liga" !important;
 }}
 
 /* ---------- 浏览器自带的表面，也属于设计 ---------- */
@@ -110,10 +120,17 @@ html, body, .stApp, [class*="st-"] {{
 @media (hover: hover) and (pointer: fine) {{
     [data-testid="stFileUploaderDropzone"]:hover {{ border-color: rgba(0,0,0,.22); }}
 }}
-[data-testid="stAlert"] {{
-    background: #F5F5F7; border: 1px solid var(--line); border-radius: 14px;
+[data-testid="stAlert"],
+[data-testid="stAlertContainer"] {{
+    background: #F5F5F7 !important; border: 1px solid var(--line) !important;
+    border-radius: 14px !important; color: var(--muted) !important;
 }}
-[data-testid="stAlert"] p, [data-testid="stAlert"] span {{ color: var(--muted) !important; }}
+[data-testid="stAlert"] p, [data-testid="stAlert"] span,
+[data-testid="stAlertContainer"] p {{ color: var(--muted) !important; }}
+
+/* 主按钮：不拉满整行，居中成一颗药丸 */
+.stButton:has(> button[kind="primary"]) {{ display: flex; justify-content: center; }}
+.stButton > button[kind="primary"] {{ padding: .68rem 2.1rem; }}
 
 /* ---------- 日报正文：把 Markdown 的默认字号收回来 ---------- */
 .stTabs .stMarkdown h1 {{ font-size: 1.5rem; letter-spacing: -.022em; margin: .2rem 0 .9rem; }}

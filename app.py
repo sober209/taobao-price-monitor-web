@@ -1,4 +1,4 @@
-"""淘宝手机竞品价格监控 · 网页版（v0.1）
+﻿"""淘宝手机竞品价格监控 · 网页版（v0.1）
 
 改造思路（面试要能讲清楚）：
 - 原程序是「命令行走一遍」的单文件脚本，逻辑没变，只是把入口换成网页。
@@ -129,8 +129,7 @@ def main() -> None:
         st.divider()
         st.caption("历史库不是必须的。第二次上传时带上它，才能比出「同一商品跨天降了多少」。")
 
-    st.divider()
-    if st.button("▶ 一键演示（内置两天模拟数据）", type="primary", use_container_width=True):
+    if st.button("▶ 一键演示（内置两天模拟数据）", type="primary"):
         with st.spinner("跑第一天 → 第二天，做历史比价和竞品横比…"):
             result = run_demo(
                 threshold, api_key.strip(), base_url.strip(), model.strip()
@@ -141,7 +140,6 @@ def main() -> None:
         "历史比价必须有两个时间点，所以演示要跑两天。"
     )
 
-    st.divider()
     st.caption("或者用你自己的数据：")
     col1, col2 = st.columns(2)
     with col1:
@@ -219,3 +217,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
