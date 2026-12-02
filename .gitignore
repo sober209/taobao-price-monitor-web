@@ -9,3 +9,4 @@ daily_report.md
 .env.*
 !sample_data/*.csv
 
+_shots/
