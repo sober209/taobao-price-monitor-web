@@ -193,6 +193,9 @@ def main() -> None:
         base_url = st.text_input("Base URL", value=saved["base"])
         model = st.text_input("模型名", value=saved["model"])
         _persist(keep, api_key, base_url, model)
+        if keep:
+            st.caption("发给别人前，用这个不带参数的链接（否则会带上你的 Key）：")
+            st.code("https://taobao-price-monitor-web-bdv264iczqbeqklcdtfnem.streamlit.app/", language=None)
         if st.button("清除已保存的设置", use_container_width=True):
             for k in ("keep", "key", "base", "model"):
                 st.query_params.pop(k, None)
