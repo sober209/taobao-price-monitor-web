@@ -137,7 +137,22 @@ p, li, span, label {{ color: #C7D2E4; }}
     background: rgba(15,23,42,.45); transition: .25s;
 }}
 [data-testid="stFileUploaderDropzone"]:hover {{ border-color: rgba(34,211,238,.55); }}
-[data-testid="stAlert"] {{ border-radius: 14px; border: 1px solid rgba(148,163,184,.18); }}
+[data-testid="stFileUploaderDropzone"] small,
+[data-testid="stFileUploaderDropzone"] span {{ color: #8FA0BA !important; }}
+
+/* 提示条：深色底，避免白底白字 */
+[data-testid="stAlert"] {{
+    background: rgba(30,41,59,.72) !important;
+    border: 1px solid rgba(148,163,184,.22) !important;
+    border-left: 3px solid #22D3EE !important;
+    border-radius: 12px !important;
+}}
+[data-testid="stAlert"] p, [data-testid="stAlert"] span, [data-testid="stAlert"] div {{
+    color: #D7E2F2 !important;
+}}
+
+hr {{ border-color: rgba(148,163,184,.14) !important; }}
+[data-testid="stCode"] {{ background: rgba(13,18,30,.7); border-radius: 12px; }}
 
 /* ---------- 报告区 ---------- */
 .report-wrap {{
