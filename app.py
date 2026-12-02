@@ -508,16 +508,16 @@ def main() -> None:
     if pos:
         st.markdown('<p class="row-label">我的位置</p>', unsafe_allow_html=True)
         c1, c2, c3 = st.columns(3)
-        c1.metric("我的价", "{:.2f} 元".format(pos["我的价"]))
+        c1.metric("我的价", "{:,.0f} 元".format(pos["我的价"]))
         if pos["最低可比竞品价"] is None:
             c2.metric("最低可比竞品", "无")
             c3.metric("差额", "—")
             st.caption("没有通过资格检查的竞品，所以不给「最低价」——拿全表最低来比会误导调价。")
         else:
-            c2.metric("最低可比竞品", "{:.2f} 元".format(pos["最低可比竞品价"]))
-            c3.metric("差额", "{:+.2f} 元".format(pos["差额"]))
+            c2.metric("最低可比竞品", "{:,.0f} 元".format(pos["最低可比竞品价"]))
+            c3.metric("差额", "{:+,.0f} 元".format(pos["差额"]))
             st.caption(
-                "差额 = 我的价 − 竞品价 = {:+.2f} 元；比例以竞品价为分母 = {:.2f}%。候选竞品 {} 个。".format(
+                "差额 = 我的价 − 竞品价 = {:+,.0f} 元；比例以竞品价为分母 = {:.2f}%。候选竞品 {} 个。".format(
                     pos["差额"], pos["差价比例"], pos["候选数"]
                 )
             )

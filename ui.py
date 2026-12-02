@@ -225,7 +225,8 @@ def decision_card(card: dict) -> None:
     pill_cls = "pill-hold" if hold else "pill-pass"
 
     if ok:
-        head = f'<span class="pill {pill_cls}">{_html.escape(str(card["结论"]))}</span>'
+        verdict = "可以跟" if str(card.get("结论")) == "跟" else str(card.get("结论"))
+        head = f'<span class="pill {pill_cls}">{_html.escape(verdict)}</span>'
         price = "{:,.0f}<small>元</small>".format(card["建议价"])
     else:
         head = '<span class="pill pill-hold">不能判定</span>'
