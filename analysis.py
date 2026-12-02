@@ -145,9 +145,34 @@ def batch_time(records: list[dict]) -> datetime | None:
 
 
 def gate(results: list[dict], records: list[dict], options: Options, batch_keys: set | None = None) -> dict:
-    """唯一入口：所有下游（我的位置卡、待办、摘要、AI）都用这里筛过的结果。"""
+    """唯一入口：所有下游（我的位置卡、待办、摘要、AI）都用这里筛过的结果。
+
+    身份分三个字段，别再混成一个「本轮新增」：
+      本批包含     —— 这条比较的「新」那一侧，是本次上传的文件里的记录
+      首次入库     —— 这个商品编号在全部历史里第一次出现
+      关系首次产生 —— 这一对（我 vs 竞品）在全部历史里第一次被比较
+    """
     index = index_records(records)
     basis = batch_time(records)
+
+    # 预扫：每个编号最早出现的时刻、每一对比较最早出现的时刻
+    first_seen: dict[str, datetime] = {}
+    pair_first: dict[tuple[str, str], datetime] = {}
+    for record in records:
+        moment = parse_dt(record.get("采集时间", ""))
+        pid = str(record.get("商品编号", "")).strip()
+        if moment and pid and (pid not in first_seen or moment < first_seen[pid]):
+            first_seen[pid] = moment
+    for result in results:
+        if result.get("比较类型") != HORIZONTAL:
+            continue
+        pair = tuple(sorted((str(result.get("商品编号", "")).strip(), str(result.get("参考商品编号", "")).strip())))
+        points = [t for t in (parse_dt(result.get("本次采集时间", "")), parse_dt(result.get("参考采集时间", ""))) if t]
+        if not points:
+            continue
+        earliest = min(points)
+        if pair not in pair_first or earliest < pair_first[pair]:
+            pair_first[pair] = earliest
 
     decisions: list[dict] = []
     excluded: list[dict] = []
@@ -173,6 +198,9 @@ def gate(results: list[dict], records: list[dict], options: Options, batch_keys:
             row["条件说明"] = condition_note(a, b)
             row["时间差(小时)"] = "—"
             row["本轮新增"] = False
+            row["本批包含"] = _in_batch(row, batch_keys)
+            row["首次入库"] = False
+            row["关系首次产生"] = False
             row["资格"] = EXCLUDED
             row["排除原因"] = str(row.get("比较结果", "")) or "上游判定不可比"
             excluded.append(row)
@@ -187,8 +215,18 @@ def gate(results: list[dict], records: list[dict], options: Options, batch_keys:
         t_other = parse_dt(row.get("参考采集时间", ""))
         gap = abs((t_self - t_other).total_seconds()) / 3600 if t_self and t_other else None
         row["时间差(小时)"] = "—" if gap is None else "{:.1f}".format(gap)
-        row["本轮新增"] = True if batch_keys is None else (
-            (str(row.get("商品编号", "")).strip(), str(row.get("本次采集时间", "")).strip()) in batch_keys
+        row["本轮新增"] = _in_batch(row, batch_keys)
+        row["本批包含"] = row["本轮新增"]
+        pid_self = str(row.get("商品编号", "")).strip()
+        pid_other = str(row.get("参考商品编号", "")).strip()
+        # 任一侧是某个编号的第一次出现，这条比较就算「涉及首次入库」
+        row["首次入库"] = bool(
+            (t_self and pid_self and first_seen.get(pid_self) == t_self)
+            or (t_other and pid_other and first_seen.get(pid_other) == t_other)
+        )
+        pair = tuple(sorted((str(row.get("商品编号", "")).strip(), str(row.get("参考商品编号", "")).strip())))
+        row["关系首次产生"] = bool(
+            pair in pair_first and t_self and t_other and pair_first[pair] == min(t_self, t_other)
         )
 
         # 1) 两条记录之间跨太久
@@ -229,6 +267,14 @@ def gate(results: list[dict], records: list[dict], options: Options, batch_keys:
             "被排除": len(excluded),
         },
     }
+
+
+def _in_batch(row: dict, batch_keys: set | None) -> bool:
+    """这条比较的「新」那一侧，是不是本次上传的文件里的记录。"""
+    if batch_keys is None:
+        return True
+    newer = (str(row.get("商品编号", "")).strip(), str(row.get("本次采集时间", "")).strip())
+    return newer in batch_keys
 
 
 def my_position(decisions: list[dict], my_id: str) -> dict | None:
@@ -288,10 +334,26 @@ def todo_items(decisions: list[dict], my_id: str) -> list[dict]:
                     "事实": "从 {} 降到 {}（{}%）".format(
                         row.get("参考价格"), row.get("本商品价格"), row.get("差价比例(%)")
                     ),
-                    "依据": "自己两次采价，型号/规格/价格类型一致，本轮新增",
+                    "依据": _basis_text(row),
                 }
             )
     return items
+
+
+def _basis_text(row: dict) -> str:
+    """把「为什么这条值得今天处理」说清楚，用身份三字段而不是含糊的『本轮新增』。"""
+    bits = []
+    if row.get("首次入库"):
+        bits.append("该商品首次入库")
+    if row.get("关系首次产生"):
+        bits.append("这一对首次比价")
+    if row.get("本批包含"):
+        bits.append("数据来自本次上传")
+    bits.append("型号/规格/价格类型一致")
+    gap = row.get("时间差(小时)")
+    if gap not in (None, "", "—"):
+        bits.append("相隔 {} 小时".format(gap))
+    return "，".join(bits)
 
 
 def describe(gate_result: dict, my_id: str) -> str:

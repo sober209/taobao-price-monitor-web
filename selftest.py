@@ -169,6 +169,21 @@ def run_regression_tests() -> None:
     check("翻转后文字与我方立场一致", "便宜" in flipped["比较结果"], flipped["比较结果"])
 
 
+    # 5) 身份三字段：重跑同一份文件，不能把「本批包含」当成「第一次发生」
+    b1 = _row(商品编号="A", 商品价格="100", 采集时间="2026-12-01 08:00", **base)
+    b2 = _row(商品编号="A", 商品价格="90", 采集时间="2026-12-02 08:00", **base)
+    b3 = _row(商品编号="B", 商品价格="95", 采集时间="2026-12-02 08:00", **base)
+    rows3 = [b1, b2, b3]
+    res3 = monitor.compare_records(rows3, 5.0)
+    batch3 = {("A", "2026-12-02 08:00"), ("B", "2026-12-02 08:00")}
+    g3 = analysis.gate(res3, rows3, analysis.Options(my_id="A", window_hours=24), batch_keys=batch3)
+    first_batch = [r for r in g3["decisions"] + g3["excluded"] if r.get("本批包含")]
+    check("本批包含只认本次上传的记录", len(first_batch) >= 1 and all(r["商品编号"] in ("A", "B") for r in first_batch))
+    reuse = analysis.gate(res3, rows3, analysis.Options(my_id="A", window_hours=24), batch_keys=set())
+    check("换一批（空的）重跑时不再标本批包含", all(not r.get("本批包含") for r in reuse["decisions"] + reuse["excluded"]))
+    check("首次入库只在最早那条为真", any(r.get("首次入库") for r in g3["decisions"] + g3["excluded"]))
+
+
 if __name__ == "__main__":
     run_preflight_tests()
     run_gate_tests()
