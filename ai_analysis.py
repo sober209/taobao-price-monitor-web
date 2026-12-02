@@ -79,12 +79,13 @@ def _brief(rows: list[dict], label: str) -> str:
     return "\n".join(lines)
 
 
-def build_prompt(threshold: float, days: list[tuple[str, list[dict]]], report: str) -> str:
+def build_prompt(threshold: float, days: list[tuple[str, list[dict]]], report: str, extra: str = "") -> str:
     blocks = [_brief(rows, label) for label, rows in days if rows]
     return (
         "下面是同一天里两家店的采价，以及规则引擎算出来的变化与价差。\n\n"
         f"降价提醒阈值：{threshold:g}%（超过这个幅度才算「触发提醒」）\n\n"
         + "\n\n".join(blocks)
+        + ("\n\n【已确认的事实（程序筛过，只能用这些下结论）】\n" + extra if extra else "")
         + "\n\n【规则引擎的输出（可信，不要重算）】\n"
         + (report or "（无）")
         + PROMPT_TAIL
@@ -98,11 +99,12 @@ def generate(
     threshold: float,
     days: list[tuple[str, list[dict]]],
     report: str,
+    extra: str = "",
 ) -> tuple[str, str]:
     """返回 (正文, 错误)。错误为空表示成功。"""
     if not api_key.strip():
         return "", ""
-    prompt = build_prompt(threshold, days, report)
+    prompt = build_prompt(threshold, days, report, extra)
     body = json.dumps(
         {
             "model": model or "gpt-4.1-mini",

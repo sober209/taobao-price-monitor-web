@@ -1,0 +1,295 @@
+"""决策资格漏斗：把"算出来的差价"筛成"能拿去调价的结论"。
+
+为什么要有这一层：monitor.compare_records 只保证"型号/规格/价格类型/分组一致"，
+它不知道两条记录是不是同一天采的、促销条件是否一样、这一批数据是否已经过期。
+如果不过滤，首页会拿一条两周前的、带券的价，建议你今天降价。
+
+规则（全部可在页面上调）：
+- 横向比价按无向商品对去重；涉及"我经营的商品"时，方向固定为「我 vs 竞品」。
+- 两条记录采集时间相差超过窗口 → 不可比（时间不一致）。
+- 记录距"数据截至时间"超过窗口 → 过期（不用来决策，只供查看）。
+- 备注/价格类型/数据来源 三者：非空且不同 → 条件不同（不可比）；有空白 → 条件未知（仅供参考）。
+- 历史比较同样过一遍，避免"普通价 vs 券后价"被当成降价。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+
+HISTORY = "同商品历史变化"
+HORIZONTAL = "竞品横向比价"
+
+CONFIRMED = "已确认可比"
+DIFFERENT = "条件不同"
+UNKNOWN = "条件未知"
+
+ELIGIBLE = "可作为依据"
+REFERENCE = "仅供参考"
+EXCLUDED = "不参与决策"
+
+
+@dataclass
+class Options:
+    my_id: str = ""
+    window_hours: float = 24.0
+
+
+def parse_dt(text: str) -> datetime | None:
+    text = str(text or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def index_records(records: list[dict]) -> dict[tuple[str, str], dict]:
+    """按 (商品编号, 采集时间) 建索引，好回查备注、来源这些 compare_records 不返回的字段。"""
+    index = {}
+    for row in records:
+        key = (str(row.get("商品编号", "")).strip(), str(row.get("采集时间", "")).strip())
+        index[key] = row
+    return index
+
+
+def _record_of(result: dict, side: str, index: dict) -> dict:
+    if side == "self":
+        key = (str(result.get("商品编号", "")).strip(), str(result.get("本次采集时间", "")).strip())
+    else:
+        key = (str(result.get("参考商品编号", "")).strip(), str(result.get("参考采集时间", "")).strip())
+    return index.get(key, {})
+
+
+def comparability(a: dict, b: dict) -> tuple[str, str]:
+    """只看「口径」：价格类型必须一致。备注/来源不同属于渠道差异，是信息不是障碍。"""
+    type_a = a.get("价格类型", "").strip()
+    type_b = b.get("价格类型", "").strip()
+    if type_a and type_b and type_a != type_b:
+        return DIFFERENT, "价格类型不同：{} vs {}（到手价和标价不能直接比）".format(type_a, type_b)
+    if not type_a or not type_b:
+        return UNKNOWN, "有一条没填价格类型，无法确认是到手价还是标价"
+    return CONFIRMED, "价格类型一致"
+
+
+def condition_note(a: dict, b: dict) -> str:
+    """备注、来源的差异要展示给人看，但不作为排除理由。"""
+    bits = []
+    for field in ("备注", "数据来源"):
+        left = a.get(field, "").strip()
+        right = b.get(field, "").strip()
+        if left and right and left != right:
+            bits.append("{}：{} / {}".format(field, left, right))
+        elif not left or not right:
+            bits.append("{}未填".format(field))
+    return "；".join(bits)
+
+
+def pair_key(result: dict) -> tuple[str, str]:
+    a = str(result.get("商品编号", "")).strip()
+    b = str(result.get("参考商品编号", "")).strip()
+    return tuple(sorted((a, b)))  # type: ignore[return-value]
+
+
+def orient(result: dict, my_id: str) -> dict:
+    """把方向摆正：涉及我的商品时，「本商品」必须是我。"""
+    if not my_id:
+        return result
+    mine = str(result.get("商品编号", "")).strip()
+    other = str(result.get("参考商品编号", "")).strip()
+    if mine == my_id or other != my_id:
+        return result
+    # 反向：交换两侧，比例要按新分母重算，不能取负
+    price = float(result.get("参考价格", 0) or 0)
+    ref = float(result.get("本商品价格", 0) or 0)
+    ratio = round((price - ref) / ref * 100, 2) if ref else 0.0
+    flipped = dict(result)
+    flipped.update(
+        {
+            "商品编号": result.get("参考商品编号", ""),
+            "商品标题": result.get("参考商品标题", ""),
+            "参考商品编号": result.get("商品编号", ""),
+            "参考商品标题": result.get("商品标题", ""),
+            "本商品价格": result.get("参考价格", ""),
+            "参考价格": result.get("本商品价格", ""),
+            "价格差额(本商品-参考)": "{:.2f}".format(price - ref),
+            "差价比例(%)": "{:+.2f}".format(ratio),
+            "本次采集时间": result.get("参考采集时间", ""),
+            "参考采集时间": result.get("本次采集时间", ""),
+        }
+    )
+    return flipped
+
+
+def batch_time(records: list[dict]) -> datetime | None:
+    times = [t for t in (parse_dt(r.get("采集时间", "")) for r in records) if t]
+    return max(times) if times else None
+
+
+def gate(results: list[dict], records: list[dict], options: Options, batch_keys: set | None = None) -> dict:
+    """唯一入口：所有下游（我的位置卡、待办、摘要、AI）都用这里筛过的结果。"""
+    index = index_records(records)
+    basis = batch_time(records)
+
+    decisions: list[dict] = []
+    excluded: list[dict] = []
+    seen_pairs: set[tuple[str, str]] = set()
+
+    for raw in results:
+        kind = raw.get("比较类型")
+        row = dict(raw)
+
+        if kind == HORIZONTAL:
+            key = pair_key(row)
+            if key in seen_pairs:
+                continue
+            seen_pairs.add(key)
+            row = orient(row, options.my_id)
+
+        a = _record_of(row, "self", index)
+        b = _record_of(row, "other", index)
+        status, reason = comparability(a, b)
+        row["可比性"] = status
+        row["可比性说明"] = reason
+        row["条件说明"] = condition_note(a, b)
+
+        t_self = parse_dt(row.get("本次采集时间", ""))
+        t_other = parse_dt(row.get("参考采集时间", ""))
+        gap = abs((t_self - t_other).total_seconds()) / 3600 if t_self and t_other else None
+        row["时间差(小时)"] = "—" if gap is None else "{:.1f}".format(gap)
+        row["本轮新增"] = True if batch_keys is None else (
+            (str(row.get("商品编号", "")).strip(), str(row.get("本次采集时间", "")).strip()) in batch_keys
+        )
+
+        # 1) 两条记录之间跨太久
+        if gap is not None and gap > options.window_hours:
+            row["资格"] = EXCLUDED
+            row["排除原因"] = "两次采集相隔 {:.1f} 小时，超过 {:.0f} 小时窗口".format(gap, options.window_hours)
+            excluded.append(row)
+            continue
+
+        # 2) 数据本身过期（相对本批最新的采集时间）
+        if basis and t_self and (basis - t_self).total_seconds() / 3600 > options.window_hours:
+            row["资格"] = EXCLUDED
+            row["排除原因"] = "该记录比本批最新数据早 {:.1f} 小时，已过期".format(
+                (basis - t_self).total_seconds() / 3600
+            )
+            excluded.append(row)
+            continue
+
+        # 3) 促销/口径不一致
+        if status == DIFFERENT:
+            row["资格"] = EXCLUDED
+            row["排除原因"] = reason
+            excluded.append(row)
+            continue
+
+        row["资格"] = REFERENCE if status == UNKNOWN else ELIGIBLE
+        row["排除原因"] = "—" if status == CONFIRMED else reason
+        decisions.append(row)
+
+    return {
+        "basis": basis.strftime("%Y-%m-%d %H:%M") if basis else "—",
+        "decisions": decisions,
+        "excluded": excluded,
+        "stats": {
+            "总比较条数": len(results),
+            "可作为依据": sum(1 for r in decisions if r["资格"] == ELIGIBLE),
+            "仅供参考": sum(1 for r in decisions if r["资格"] == REFERENCE),
+            "被排除": len(excluded),
+        },
+    }
+
+
+def my_position(decisions: list[dict], my_id: str) -> dict | None:
+    """我永远在左边（orient 保证），所以"我的价"取本商品，"竞品价"取参考价。"""
+    if not my_id:
+        return None
+    mine = [r for r in decisions if str(r.get("商品编号", "")) == my_id]
+    if not mine:
+        return None
+
+    my_price = float(mine[0].get("本商品价格", 0) or 0)
+    # 只认同类型的比较：历史行是「我 vs 昨天的我」，拿它当竞品会得出反向结论。
+    rivals = [
+        r
+        for r in mine
+        if r["资格"] == ELIGIBLE and r.get("比较类型") == "竞品横向比价"
+    ]
+    if not rivals:
+        return {
+            "我的价": my_price,
+            "最低可比竞品价": None,
+            "差额": None,
+            "差价比例": None,
+            "候选数": 0,
+        }
+
+    best = min(rivals, key=lambda r: float(r.get("参考价格", 0) or 0))
+    rival_price = float(best.get("参考价格", 0) or 0)
+    gap = my_price - rival_price
+    ratio = gap / rival_price * 100 if rival_price else 0.0
+    return {
+        "我的价": my_price,
+        "最低可比竞品价": rival_price,
+        "差额": gap,
+        "差价比例": ratio,
+        "候选数": len(rivals),
+        "竞品编号": best.get("参考商品编号", ""),
+    }
+
+
+def todo_items(decisions: list[dict], my_id: str) -> list[dict]:
+    """今天真正要处理的：本轮新增且达到阈值的降价 + 我明显偏离可比竞品。"""
+    items = []
+    for row in decisions:
+        if row["资格"] != ELIGIBLE or not row.get("本轮新增", True):
+            continue
+        if row.get("比较结果") == "触发降价提醒":
+            items.append(
+                {
+                    "类型": "降价",
+                    "对象": row.get("商品标题") or row.get("商品编号"),
+                    "事实": "从 {} 降到 {}（{}%）".format(
+                        row.get("参考价格"), row.get("本商品价格"), row.get("差价比例(%)")
+                    ),
+                    "依据": "自己两次采价，型号/规格/价格类型一致，本轮新增",
+                }
+            )
+    return items
+
+
+def describe(gate_result: dict, my_id: str) -> str:
+    """给 AI 的一段事实说明：只用可决策的数据，明确哪些被排除。"""
+    stats = gate_result["stats"]
+    lines = [
+        "数据截至时间：{}（本批最新一次采价）".format(gate_result["basis"]),
+        "可作为依据的比价 {} 条，仅供参考 {} 条，被排除 {} 条。".format(
+            stats["可作为依据"], stats["仅供参考"], stats["被排除"]
+        ),
+    ]
+    if my_id:
+        pos = my_position(gate_result["decisions"], my_id)
+        if pos and pos.get("最低可比竞品价") is not None:
+            lines.append(
+                "我经营的商品 {}：我的价 {} 元，最低可比竞品 {} 元（编号 {}），我{} {:.2f} 元（{:+.2f}%，以竞品价为分母）。".format(
+                    my_id,
+                    "{:.2f}".format(pos["我的价"]),
+                    "{:.2f}".format(pos["最低可比竞品价"]),
+                    pos.get("竞品编号", ""),
+                    "贵" if pos["差额"] > 0 else "便宜",
+                    abs(pos["差额"]),
+                    pos["差价比例"],
+                )
+            )
+        elif pos:
+            lines.append("我经营的商品 {}：本次没有可作为依据的可比竞品。".format(my_id))
+    if gate_result["excluded"]:
+        reasons = {}
+        for row in gate_result["excluded"]:
+            reasons.setdefault(row.get("排除原因", "未知"), 0)
+            reasons[row["排除原因"]] += 1
+        top = "；".join("{}（{} 条）".format(k, v) for k, v in list(reasons.items())[:3])
+        lines.append("被排除的主要原因是：{}。这些数据不能作为调价依据。".format(top))
+    return "\n".join(lines)

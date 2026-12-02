@@ -22,7 +22,9 @@ from urllib.parse import urlparse
 import streamlit as st
 
 import ai_analysis
+import analysis
 import monitor as tb
+import preflight
 import ui
 
 # 云上跑在 UTC，报告里的「采集时间」会差 8 小时。这里统一切到北京时间。
@@ -76,7 +78,7 @@ def _safe_base(url: str, fallback: str) -> str:
     return url if host in ALLOWED_HOSTS else fallback
 
 
-def run_demo(threshold: float, api_key: str, base_url: str, model: str) -> dict:
+def run_demo(threshold: float, api_key: str, base_url: str, model: str, my_id: str = "", window: float = 24.0) -> dict:
     """内置两天模拟数据，连跑两次，演示「跨天降价」和「竞品价差」。
 
     为什么不是一次就能看到：历史比价必须有两个不同时间的采价，
@@ -84,13 +86,14 @@ def run_demo(threshold: float, api_key: str, base_url: str, model: str) -> dict:
     """
     day1 = (SAMPLE_DIR / "demo_day1.csv").read_bytes()
     day2 = (SAMPLE_DIR / "demo_day2.csv").read_bytes()
-    first = run_analysis(day1, "demo_day1.csv", None, threshold, api_key, base_url, model)
+    first = run_analysis(day1, "demo_day1.csv", None, threshold, api_key, base_url, model, my_id, window)
     second = run_analysis(
-        day2, "demo_day2.csv", first["db_bytes"], threshold, api_key, base_url, model
+        day2, "demo_day2.csv", first["db_bytes"], threshold, api_key, base_url, model, my_id, window
     )
     second["log"] = "[第一天 · 12/01]\n" + first["log"] + "\n[第二天 · 12/02]\n" + second["log"]
 
     # 模型只调一次，但把两天的数据一起给它——这是它唯一能讲出「跨天降了 509 元」的方式。
+    hint = analysis.describe(second["gate"], my_id) if second.get("gate") else ""
     ai_text, ai_error = ai_analysis.generate(
         api_key,
         base_url,
@@ -101,6 +104,7 @@ def run_demo(threshold: float, api_key: str, base_url: str, model: str) -> dict:
             ("2026-12-02", ai_analysis.read_rows(day2)),
         ],
         second["report"],
+        extra=hint,
     )
     second["ai_text"], second["ai_error"] = ai_text, ai_error
     second["source"] = "内置演示（两天模拟数据）"
@@ -115,6 +119,8 @@ def run_analysis(
     api_key: str,
     base_url: str,
     model: str,
+    my_id: str = "",
+    window_hours: float = 24.0,
 ) -> dict:
     """把一次分析跑在临时目录里，返回结果和可下载的文件。"""
     work = Path(tempfile.mkdtemp(prefix="taobao_web_"))
@@ -144,6 +150,21 @@ def run_analysis(
     report = report_path.read_text(encoding="utf-8") if report_path.exists() else ""
     changes = work / "taobao_price_changes.csv"
 
+    # 决策资格漏斗：拿历史库里的全部记录重算一遍比价，再筛出"能拿去调价"的那部分。
+    # 这一步不改 monitor.py，只是把它的结果重新组织。
+    try:
+        all_records = tb.load_history_records(db_path)
+        results = tb.compare_records(all_records, float(threshold))
+        batch = tb.read_records(csv_path)[0]
+        batch_keys = {(str(r["商品编号"]).strip(), str(r["采集时间"]).strip()) for r in batch}
+        gate = analysis.gate(
+            results, all_records, analysis.Options(my_id=my_id, window_hours=float(window_hours)), batch_keys
+        )
+        records_count = len(all_records)
+    except Exception as exc:  # noqa: BLE001 - 漏斗失败不能连带整个分析失败
+        gate = {"basis": "—", "decisions": [], "excluded": [], "stats": {}, "error": f"{type(exc).__name__}: {exc}"}
+        records_count = 0
+
     return {
         "log": log.getvalue(),
         "report": report,
@@ -151,6 +172,8 @@ def run_analysis(
         "changes_bytes": changes.read_bytes() if changes.exists() else b"",
         "db_bytes": db_path.read_bytes() if db_path.exists() else b"",
         "rows_total": _count_rows(csv_bytes),
+        "gate": gate,
+        "records_count": records_count,
     }
 
 
@@ -263,6 +286,23 @@ def main() -> None:
     with st.sidebar:
         st.subheader("参数")
         threshold = st.slider("降价提醒阈值（%）", 1.0, 20.0, 5.0, 0.5)
+
+        st.divider()
+        st.subheader("谁在比")
+        my_id = st.text_input(
+            "我经营的商品编号",
+            value=st.session_state.get("my_id", ""),
+            help="填了按「我 vs 竞品」出结论；留空就是中立的横向对比。",
+        ).strip()
+        st.session_state["my_id"] = my_id
+        window = st.select_slider(
+            "可比时间窗（小时）",
+            options=[6, 12, 24, 48, 72],
+            value=24,
+            help="两次采价相隔超过这个窗口，就不放在一起比——跨周的价差多半不是同一个促销条件。",
+        )
+        st.caption("被时间窗、促销条件排除的数据仍然可以看，但不会被当成调价依据。")
+
         st.divider()
         st.subheader("大模型（可选）")
         st.caption("不填也能跑：走本地规则生成摘要，只是没有「人话版分析」。")
@@ -314,7 +354,42 @@ def main() -> None:
     with col2:
         db_file = st.file_uploader("历史库（.db，可选）", type=["db", "sqlite"])
 
-    if st.button("分析上传的数据"):
+    # 上传即预检：先说清这份文件能不能算，别等点了分析才给一张空日报。
+    ready = False
+    if price_file is not None:
+        checked = preflight.inspect_csv(price_file.getvalue())
+        ready = checked.ok
+        if checked.fatal:
+            st.error(checked.fatal)
+        else:
+            st.caption(
+                "预检通过：{} · 表头在第 {} 行 · 有效 {} 行".format(
+                    checked.encoding, checked.header_line, checked.valid_rows
+                )
+                if checked.ok
+                else "预检没通过：{}".format(checked.summary())
+            )
+        if checked.issues:
+            with st.expander("查看不合格的行（前 {} 条）".format(min(len(checked.issues), 50)), expanded=not checked.ok):
+                st.dataframe(
+                    [
+                        {"行号": i["line"], "字段": i["field"], "问题": i["message"]}
+                        for i in checked.issues
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+        if checked.optional_missing:
+            st.caption("可选列没填（不影响计算，但会降低可比性）：" + "、".join(checked.optional_missing))
+        st.download_button(
+            "下载空白模板（含两行示例）",
+            preflight.template_csv(),
+            file_name="采价表模板.csv",
+            mime="text/csv",
+            help=preflight.template_readme(),
+        )
+
+    if st.button("分析上传的数据", disabled=price_file is not None and not ready):
         if price_file is None:
             st.warning("先上传本次采价表 CSV，或点上面的「一键演示」。")
         else:
@@ -327,6 +402,8 @@ def main() -> None:
                     api_key.strip(),
                     base_url.strip(),
                     model.strip(),
+                    my_id,
+                    window,
                 )
                 ai_text, ai_error = ai_analysis.generate(
                     api_key.strip(),
@@ -356,6 +433,58 @@ def main() -> None:
     ])
     st.caption(meta_line(result))
 
+    # ---------- 决策层：我的位置 / 本次待办 / 资格明细 ----------
+    gate = result.get("gate") or {}
+    decisions = gate.get("decisions") or []
+    excluded = gate.get("excluded") or []
+    stats = gate.get("stats") or {}
+
+    if gate.get("error"):
+        st.caption("决策层降级（不影响上面的规则日报）：" + gate["error"])
+    elif not my_id:
+        st.caption("在左侧填「我经营的商品编号」，这里会给出你和竞品的价差；现在只做中立横向对比。")
+
+    pos = analysis.my_position(decisions, my_id)
+    if pos:
+        st.markdown('<p class="row-label">我的位置</p>', unsafe_allow_html=True)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("我的价", "{:.2f} 元".format(pos["我的价"]))
+        if pos["最低可比竞品价"] is None:
+            c2.metric("最低可比竞品", "无")
+            c3.metric("差额", "—")
+            st.caption("没有通过资格检查的竞品，所以不给「最低价」——拿全表最低来比会误导调价。")
+        else:
+            c2.metric("最低可比竞品", "{:.2f} 元".format(pos["最低可比竞品价"]))
+            c3.metric("差额", "{:+.2f} 元".format(pos["差额"]))
+            st.caption(
+                "差额 = 我的价 − 竞品价 = {:+.2f} 元；比例以竞品价为分母 = {:.2f}%。候选竞品 {} 个。".format(
+                    pos["差额"], pos["差价比例"], pos["候选数"]
+                )
+            )
+            note = next(
+                (
+                    r.get("条件说明", "")
+                    for r in decisions
+                    if r.get("比较类型") == "竞品横向比价"
+                    and str(r.get("商品编号", "")) == my_id
+                    and str(r.get("参考商品编号", "")) == str(pos.get("竞品编号", ""))
+                    and r.get("条件说明")
+                ),
+                "",
+            )
+            if note:
+                st.caption("渠道/备注差异（只作提示，不影响可比性）：" + note)
+
+    todos = analysis.todo_items(decisions, my_id)
+    if todos:
+        st.markdown('<p class="row-label">本次待办</p>', unsafe_allow_html=True)
+        for item in todos:
+            st.markdown("**{}** · {}　{}".format(item["类型"], item["对象"], item["事实"]))
+            st.caption(item["依据"])
+    elif decisions:
+        st.markdown('<p class="row-label">本次待办</p>', unsafe_allow_html=True)
+        st.caption("没有需要今天处理的：要么没到阈值，要么都因为时间窗/促销条件被排除了（原因见「资格明细」）。")
+
     body = result["report"]
     ai_text = result.get("ai_text", "")
     reason = result.get("ai_error", "")
@@ -367,7 +496,7 @@ def main() -> None:
     elif api_key.strip() and ai_text:
         st.success("大模型分析已生成，见「大模型分析」标签页。")
 
-    labels = ["日报"] + (["大模型分析"] if ai_text else []) + ["运行日志", "下载"]
+    labels = ["日报"] + (["大模型分析"] if ai_text else []) + ["资格明细", "运行日志", "下载"]
     tabs = st.tabs(labels)
     idx = 0
 
@@ -380,6 +509,51 @@ def main() -> None:
             st.markdown(ai_text)
             st.caption("这段由模型基于本次数据生成；数字与结论仍以「运行日志」里的规则计算为准。")
         idx += 1
+
+    with tabs[idx]:  # 资格明细
+        st.caption(
+            "共 {} 条比较：可作为依据 {} · 仅供参考 {} · 被排除 {}。".format(
+                stats.get("总比较条数", len(decisions) + len(excluded)),
+                stats.get("可作为依据", 0),
+                stats.get("仅供参考", 0),
+                stats.get("被排除", 0),
+            )
+        )
+        if decisions:
+            show = [
+                {
+                    "商品编号": r.get("商品编号", ""),
+                    "竞品编号": r.get("参考商品编号", ""),
+                    "比较": r.get("比较结果", ""),
+                    "我的/本商品价": r.get("本商品价格", ""),
+                    "参考价": r.get("参考价格", ""),
+                    "比例(%)": r.get("差价比例(%)", ""),
+                    "时间差(h)": r.get("时间差(小时)", ""),
+                    "资格": r.get("资格", ""),
+                    "排除原因": r.get("排除原因", ""),
+                }
+                for r in decisions
+            ]
+            st.dataframe(show, use_container_width=True, hide_index=True)
+        else:
+            st.caption("没有可比较的记录。")
+        if excluded:
+            with st.expander("被排除的 {} 条（这里是「为什么不算」）".format(len(excluded))):
+                st.dataframe(
+                    [
+                        {
+                            "商品编号": r.get("商品编号", ""),
+                            "竞品编号": r.get("参考商品编号", ""),
+                            "参考价": r.get("参考价格", ""),
+                            "时间差(h)": r.get("时间差(小时)", ""),
+                            "排除原因": r.get("排除原因", ""),
+                        }
+                        for r in excluded
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+    idx += 1
 
     with tabs[idx]:  # 运行日志
         st.caption("这段是程序原始输出，出问题时先看这里——它比报错信息有用。")
