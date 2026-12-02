@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import re
 import tempfile
+import time as _time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -22,6 +24,13 @@ import streamlit as st
 import ai_analysis
 import monitor as tb
 import ui
+
+# 云上跑在 UTC，报告里的「采集时间」会差 8 小时。这里统一切到北京时间。
+os.environ.setdefault("TZ", "Asia/Shanghai")
+try:
+    _time.tzset()
+except AttributeError:  # Windows 本地没有 tzset，忽略即可
+    pass
 
 # 允许调用的大模型服务商（防止有人把 base_url 改成任意地址来盗刷或做 SSRF）
 DEFAULT_BASE = "https://api.openclawplan.com/v1"
