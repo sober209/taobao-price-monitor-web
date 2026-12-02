@@ -15,12 +15,23 @@ import io
 import re
 import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 import streamlit as st
 
 import ai_analysis
 import monitor as tb
 import ui
+
+# 允许调用的大模型服务商（防止有人把 base_url 改成任意地址来盗刷或做 SSRF）
+DEFAULT_BASE = "https://api.openclawplan.com/v1"
+ALLOWED_HOSTS = (
+    "api.openclawplan.com",
+    "api.openai.com",
+    "api.deepseek.com",
+    "open.bigmodel.cn",
+    "dashscope.aliyuncs.com",
+)
 
 st.set_page_config(
     page_title="淘宝竞品价格监控 · 姚鸿韬",
@@ -38,6 +49,22 @@ def _secret(key: str, default: str = "") -> str:
 
 
 SAMPLE_DIR = Path(__file__).resolve().parent / "sample_data"
+
+
+def _safe_base(url: str, fallback: str) -> str:
+    """只允许白名单里的主机；其他地址一律回落到默认值。
+
+    为什么必须这样：base_url 会出现在网址参数里，任何人改一下就能让
+    服务端去请求任意地址（SSRF），或者把你的 Key 发到他自己的服务器。
+    """
+    url = (url or "").strip()
+    if not url:
+        return fallback
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:  # noqa: BLE001
+        return fallback
+    return url if host in ALLOWED_HOSTS else fallback
 
 
 def run_demo(threshold: float, api_key: str, base_url: str, model: str) -> dict:
@@ -134,33 +161,43 @@ def _param(name: str, default: str = "") -> str:
 
 
 def _remembered() -> dict:
-    """刷新前的设置：优先网址参数，其次 secrets，最后内置默认值。"""
+    """刷新前的设置：优先网址参数，其次 secrets，最后内置默认值。
+
+    安全约束：API Key 永远不写进网址。早期版本可能留下过 `?key=`，
+    这里读到就立刻抹掉，绝不使用——网址会进浏览器历史、截图、聊天记录。
+    """
     keep = _param("keep") == "1"
+    if _param("key"):
+        try:
+            st.query_params.pop("key", None)
+        except Exception:  # noqa: BLE001
+            pass
     return {
         "keep": keep,
-        "key": _param("key") if keep else "",
-        "base": _param("base") or _secret("OPENAI_BASE_URL", "https://api.openclawplan.com/v1"),
+        "base": _safe_base(_param("base"), _secret("OPENAI_BASE_URL", DEFAULT_BASE)),
         "model": _param("model") or _secret("OPENAI_MODEL", "gpt-5.4"),
     }
 
 
-def _persist(keep: bool, key: str, base: str, model: str) -> None:
-    """把当前设置写回网址参数，刷新后还在。
+def _persist(keep: bool, base: str, model: str) -> None:
+    """把「Base URL + 模型名」写回网址参数，刷新后还在。
 
-    Base URL 和模型名不含密钥，永远记住；Key 只有勾了「记住」才写，
-    因为网址会留在浏览器历史、也可能被复制给别人。
+    只写这两项：不含任何密钥。Key 只活在本次会话里。
     """
-    want = {"keep": "1" if keep else "0", "base": (base or "").strip(), "model": (model or "").strip()}
-    if keep and key.strip():
-        want["key"] = key.strip()
-    now = {k: _param(k) for k in ("keep", "base", "model", "key")}
-    if all(want.get(k, "") == now.get(k, "") for k in ("keep", "base", "model", "key")):
-        return
+    want = {
+        "keep": "1" if keep else "0",
+        "base": _safe_base(base, ""),
+        "model": (model or "").strip(),
+    }
+    now = {k: _param(k) for k in ("keep", "base", "model")}
+    changed = not all(want.get(k, "") == now.get(k, "") for k in ("keep", "base", "model"))
     try:
+        if _param("key"):
+            st.query_params.pop("key", None)
+        if not changed:
+            return
         for k, v in want.items():
             st.query_params[k] = v
-        if not keep:
-            st.query_params.pop("key", None)
     except Exception:  # noqa: BLE001 - 失败就算了，不打断主流程
         pass
 
@@ -180,18 +217,26 @@ def main() -> None:
         st.caption("不填也能跑：走本地规则生成摘要，只是没有「人话版分析」。")
 
         saved = _remembered()
-        api_key = st.text_input("API Key", type="password", value=saved["key"])
-        keep = st.checkbox(
-            "在这台电脑记住设置",
-            value=saved["keep"],
-            help="把 Base URL、模型名（勾选后还有 Key）写进网址参数，刷新不用重填。"
-            "公用电脑不要勾。",
+        api_key = st.text_input(
+            "API Key",
+            type="password",
+            value=st.session_state.get("api_key", ""),
+            help="只存在这次会话里，不会写进网址、不会上传。刷新或换人打开都要重填。",
         )
-        base_url = st.text_input("Base URL", value=saved["base"])
+        st.session_state["api_key"] = api_key
+        keep = st.checkbox(
+            "在这台电脑记住 Base URL 和模型名",
+            value=saved["keep"],
+            help="只记地址和模型名。API Key 永远不进网址——那是别人能截图、能翻历史记录的东西。",
+        )
+        base_input = st.text_input("Base URL", value=saved["base"])
         model = st.text_input("模型名", value=saved["model"])
-        _persist(keep, api_key, base_url, model)
+        base_url = _safe_base(base_input, DEFAULT_BASE)  # 不在白名单就回落到默认服务商
+        _persist(keep, base_url, model)
+        if _safe_base(base_input, "") == "":
+            st.caption("这个地址不在白名单里，已回落到默认服务商。")
         if keep:
-            st.caption("发给别人前，用这个不带参数的链接（否则会带上你的 Key）：")
+            st.caption("发给别人时用这个干净链接（现在网址里已经没有 Key 了）：")
             st.code("https://taobao-price-monitor-web-bdv264iczqbeqklcdtfnem.streamlit.app/", language=None)
         if st.button("清除已保存的设置", use_container_width=True):
             for k in ("keep", "key", "base", "model"):
