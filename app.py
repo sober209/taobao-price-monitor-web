@@ -1,0 +1,197 @@
+"""淘宝手机竞品价格监控 · 网页版（v0.1）
+
+改造思路（面试要能讲清楚）：
+- 原程序是「命令行走一遍」的单文件脚本，逻辑没变，只是把入口换成网页。
+- 不动 monitor.py 一行代码：分析函数 analyze() 原样调用，报告文件和变更文件重定向到临时目录。
+- 网页没有持久磁盘，所以历史库靠「下载 / 再上传」带走——这是 v0.1 的取舍，v0.2 换 Supabase。
+
+为什么先这么做：先让 HR 点开链接看到东西，再谈工程化。重构放到 D3。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import tempfile
+from pathlib import Path
+
+import streamlit as st
+
+import monitor as tb
+
+st.set_page_config(page_title="淘宝竞品价格监控", page_icon="📉", layout="wide")
+
+
+def _secret(key: str, default: str = "") -> str:
+    try:
+        return str(st.secrets.get(key, default) or default)
+    except Exception:  # noqa: BLE001 - 本地没有 secrets.toml 属正常
+        return default
+
+
+SAMPLE_DIR = Path(__file__).resolve().parent / "sample_data"
+
+
+def run_demo(threshold: float, api_key: str, base_url: str, model: str) -> dict:
+    """内置两天模拟数据，连跑两次，演示「跨天降价」和「竞品价差」。
+
+    为什么不是一次就能看到：历史比价必须有两个不同时间的采价，
+    所以演示必须跑两天——这本身也是这个工具的真实用法。
+    """
+    day1 = (SAMPLE_DIR / "demo_day1.csv").read_bytes()
+    day2 = (SAMPLE_DIR / "demo_day2.csv").read_bytes()
+    first = run_analysis(day1, "demo_day1.csv", None, threshold, api_key, base_url, model)
+    second = run_analysis(
+        day2, "demo_day2.csv", first["db_bytes"], threshold, api_key, base_url, model
+    )
+    second["log"] = "[第一天 · 12/01]\n" + first["log"] + "\n[第二天 · 12/02]\n" + second["log"]
+    return second
+
+
+def run_analysis(
+    csv_bytes: bytes,
+    csv_name: str,
+    db_bytes: bytes | None,
+    threshold: float,
+    api_key: str,
+    base_url: str,
+    model: str,
+) -> dict:
+    """把一次分析跑在临时目录里，返回结果和可下载的文件。"""
+    work = Path(tempfile.mkdtemp(prefix="taobao_web_"))
+    csv_path = work / (csv_name or "prices.csv")
+    csv_path.write_bytes(csv_bytes)
+
+    db_path = work / "history.db"
+    if db_bytes:
+        db_path.write_bytes(db_bytes)
+
+    # 把模块级的输出路径改到临时目录，避免污染原项目目录
+    tb.BASE_DIR = work
+    tb.CHANGE_FILE = work / "taobao_price_changes.csv"
+    tb.AI_CONFIG.update(api_key=api_key, base_url=base_url, model=model)
+
+    log = io.StringIO()
+    error = ""
+    with contextlib.redirect_stdout(log):
+        try:
+            tb.analyze(csv_path, float(threshold), db_path)
+        except Exception as exc:  # noqa: BLE001 - 要把失败原因显示给用户
+            error = f"{type(exc).__name__}: {exc}"
+
+    report_path = work / "daily_report.md"
+    report = report_path.read_text(encoding="utf-8") if report_path.exists() else ""
+    changes = work / "taobao_price_changes.csv"
+
+    return {
+        "log": log.getvalue(),
+        "report": report,
+        "error": error,
+        "changes_bytes": changes.read_bytes() if changes.exists() else b"",
+        "db_bytes": db_path.read_bytes() if db_path.exists() else b"",
+    }
+
+
+def main() -> None:
+    st.title("📉 淘宝手机竞品价格监控")
+    st.caption(
+        "上传一次采价表，自动做「同商品历史比价 + 同档位竞品横比 + 降价预警 + 日报」。"
+        "价格数据全程在本机处理，不上传第三方。"
+    )
+
+    with st.sidebar:
+        st.subheader("参数")
+        threshold = st.slider("降价提醒阈值（%）", 1.0, 20.0, 5.0, 0.5)
+        st.divider()
+        st.subheader("大模型（可选）")
+        st.caption("不填也能跑：走本地规则生成摘要，只是没有「人话版分析」。")
+        api_key = st.text_input("API Key", type="password", value=_secret("OPENAI_API_KEY"))
+        base_url = st.text_input(
+            "Base URL", value=_secret("OPENAI_BASE_URL", "https://api.openclawplan.com/v1")
+        )
+        model = st.text_input("模型名", value=_secret("OPENAI_MODEL", "gpt-5.4"))
+        st.divider()
+        st.caption("历史库不是必须的。第二次上传时带上它，才能比出「同一商品跨天降了多少」。")
+
+    st.divider()
+    if st.button("▶ 一键演示（内置两天模拟数据）", type="primary", use_container_width=True):
+        with st.spinner("跑第一天 → 第二天，做历史比价和竞品横比…"):
+            result = run_demo(
+                threshold, api_key.strip(), base_url.strip(), model.strip()
+            )
+        st.session_state["result"] = result
+    st.caption(
+        "演示用的是两天的模拟采价表，能同时看到「跨天降价 5.09%」和「竞品价差 91 元」。"
+        "历史比价必须有两个时间点，所以演示要跑两天。"
+    )
+
+    st.divider()
+    st.caption("或者用你自己的数据：")
+    col1, col2 = st.columns(2)
+    with col1:
+        price_file = st.file_uploader("本次采价表（CSV）", type=["csv"])
+    with col2:
+        db_file = st.file_uploader("历史库（.db，可选）", type=["db", "sqlite"])
+
+    if st.button("分析我上传的数据", use_container_width=True):
+        if price_file is None:
+            st.warning("先上传本次采价表 CSV，或点上面的「一键演示」。")
+        else:
+            with st.spinner("正在解析、入库、比价…"):
+                result = run_analysis(
+                    price_file.getvalue(),
+                    price_file.name,
+                    db_file.getvalue() if db_file else None,
+                    threshold,
+                    api_key.strip(),
+                    base_url.strip(),
+                    model.strip(),
+                )
+            st.session_state["result"] = result
+
+    result = st.session_state.get("result")
+    if not result:
+        st.info("点上面的「一键演示」最快；也可以上传自己的 CSV。")
+        return
+
+    if result["error"]:
+        st.error(f"分析中断：{result['error']}")
+
+    tab1, tab2, tab3 = st.tabs(["日报", "运行日志", "下载"])
+
+    with tab1:
+        if result["report"]:
+            st.markdown(result["report"])
+        else:
+            st.info("没有生成日报，看「运行日志」里的提示。")
+
+    with tab2:
+        st.caption("这段是程序原始输出，出问题时先看这里——它比报错信息有用。")
+        st.code(result["log"] or "（无输出）", language="text")
+
+    with tab3:
+        if result["report"]:
+            st.download_button(
+                "下载日报 Markdown",
+                result["report"].encode("utf-8"),
+                file_name="daily_report.md",
+                mime="text/markdown",
+            )
+        if result["changes_bytes"]:
+            st.download_button(
+                "下载价格变化明细 CSV",
+                result["changes_bytes"],
+                file_name="price_changes.csv",
+                mime="text/csv",
+            )
+        if result["db_bytes"]:
+            st.download_button(
+                "下载更新后的历史库（下次上传它）",
+                result["db_bytes"],
+                file_name="price_history.db",
+                mime="application/octet-stream",
+            )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+﻿.venv/
+__pycache__/
+*.pyc
+*.db
+*.csv
+daily_report.md
+.streamlit/secrets.toml
+.env
+.env.*
+!sample_data/*.csv
+
