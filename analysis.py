@@ -427,7 +427,7 @@ def decision_card(gate_result: dict, my_id: str, economics: dict | None = None, 
         card["跟价后每台"] = rival - cost
         card["跟价后毛利率"] = (rival - cost) / rival * 100 if rival else None
         card["原因"] = "跟到竞品价仍高于底价（成本 {} + 最低每台利润 {:,.0f}）。".format(
-            "{:.2f}".format(cost), float(min_profit or 0)
+            "{:,.0f}".format(cost), float(min_profit or 0)
         )
     else:
         card["结论"] = "不跟"
