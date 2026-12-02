@@ -76,9 +76,11 @@ p, li, span, label {{ color: #C7D2E4; }}
     font-size: .78rem; padding: 5px 11px; border-radius: 999px;
     color: #CBD5E1; background: rgba(148,163,184,.10);
     border: 1px solid rgba(148,163,184,.22);
-    transition: .25s ease;
+    transition: color .18s ease, border-color .18s ease, background-color .18s ease;
 }}
-.chip:hover {{ color: #fff; border-color: rgba(34,211,238,.55); background: rgba(34,211,238,.12); }}
+@media (hover: hover) and (pointer: fine) {{
+    .chip:hover {{ color: #fff; border-color: rgba(34,211,238,.55); background: rgba(34,211,238,.12); }}
+}}
 
 /* ---------- KPI 卡片 ---------- */
 .kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 18px 0 6px 0; }}
@@ -86,13 +88,18 @@ p, li, span, label {{ color: #C7D2E4; }}
     position: relative; padding: 18px 20px; border-radius: 16px;
     background: linear-gradient(160deg, rgba(30,41,59,.66), rgba(15,23,42,.5));
     border: 1px solid rgba(148,163,184,.16);
-    transition: transform .28s cubic-bezier(.22,1,.36,1), border-color .28s, box-shadow .28s;
-    animation: rise .7s cubic-bezier(.22,1,.36,1) both;
+    transition: transform .18s cubic-bezier(.23,1,.32,1), border-color .18s cubic-bezier(.23,1,.32,1), box-shadow .18s cubic-bezier(.23,1,.32,1);
+    animation: rise .6s cubic-bezier(.23,1,.32,1) both;
 }}
-.kpi:hover {{
-    transform: translateY(-4px);
-    border-color: rgba(34,211,238,.45);
-    box-shadow: 0 18px 40px -22px rgba(34,211,238,.55);
+.kpi:nth-child(2) {{ animation-delay: 40ms; }}
+.kpi:nth-child(3) {{ animation-delay: 80ms; }}
+.kpi:nth-child(4) {{ animation-delay: 120ms; }}
+@media (hover: hover) and (pointer: fine) {{
+    .kpi:hover {{
+        transform: translateY(-4px);
+        border-color: rgba(34,211,238,.45);
+        box-shadow: 0 18px 40px -22px rgba(34,211,238,.55);
+    }}
 }}
 .kpi-label {{ font-size: .78rem; color: #8FA0BA; margin-bottom: 8px; letter-spacing: .04em; }}
 .kpi-value {{
@@ -108,25 +115,29 @@ p, li, span, label {{ color: #C7D2E4; }}
     border-radius: 14px; border: 1px solid rgba(148,163,184,.28);
     background: rgba(30,41,59,.6); color: #E6EDF7;
     padding: .62rem 1.1rem; font-weight: 600; letter-spacing: .01em;
-    transition: transform .22s cubic-bezier(.22,1,.36,1), box-shadow .22s, border-color .22s;
+    transition: transform .16s cubic-bezier(.23,1,.32,1), box-shadow .16s cubic-bezier(.23,1,.32,1), border-color .16s cubic-bezier(.23,1,.32,1);
 }}
-.stButton > button:hover {{ transform: translateY(-2px); border-color: rgba(34,211,238,.5); }}
+@media (hover: hover) and (pointer: fine) {{
+    .stButton > button:hover {{ transform: translateY(-2px); border-color: rgba(34,211,238,.5); }}
+}}
 .stButton > button[kind="primary"] {{
     background: {GRAD}; background-size: 180% 180%;
     border: none; color: #06121F; font-weight: 800;
     box-shadow: 0 16px 38px -18px rgba(99,102,241,.85);
     animation: shift 8s ease infinite;
 }}
-.stButton > button[kind="primary"]:hover {{
-    transform: translateY(-2px) scale(1.008);
-    box-shadow: 0 22px 48px -18px rgba(34,211,238,.75);
+@media (hover: hover) and (pointer: fine) {{
+    .stButton > button[kind="primary"]:hover {{
+        transform: translateY(-2px);
+        box-shadow: 0 22px 48px -18px rgba(34,211,238,.75);
+    }}
 }}
 
 /* ---------- 标签页 ---------- */
 .stTabs [data-baseweb="tab-list"] {{ gap: 6px; border-bottom: 1px solid rgba(148,163,184,.16); }}
 .stTabs [data-baseweb="tab"] {{
     border-radius: 10px 10px 0 0; padding: 8px 16px; color: #8FA0BA;
-    transition: .2s;
+    transition: color .16s ease, background-color .16s ease;
 }}
 .stTabs [aria-selected="true"] {{ color: #22D3EE; background: rgba(34,211,238,.08); }}
 .stTabs [data-baseweb="tab-highlight"] {{ background: {GRAD}; }}
@@ -134,9 +145,11 @@ p, li, span, label {{ color: #C7D2E4; }}
 /* ---------- 上传区 / 提示条 ---------- */
 [data-testid="stFileUploaderDropzone"] {{
     border: 1px dashed rgba(148,163,184,.35); border-radius: 14px;
-    background: rgba(15,23,42,.45); transition: .25s;
+    background: rgba(15,23,42,.45); transition: border-color .18s ease, background-color .18s ease;
 }}
-[data-testid="stFileUploaderDropzone"]:hover {{ border-color: rgba(34,211,238,.55); }}
+@media (hover: hover) and (pointer: fine) {{
+    [data-testid="stFileUploaderDropzone"]:hover {{ border-color: rgba(34,211,238,.55); }}
+}}
 [data-testid="stFileUploaderDropzone"] small,
 [data-testid="stFileUploaderDropzone"] span {{ color: #8FA0BA !important; }}
 
@@ -166,9 +179,13 @@ hr {{ border-color: rgba(148,163,184,.14) !important; }}
 @keyframes rise {{ from {{ opacity: 0; transform: translateY(14px); }} to {{ opacity: 1; transform: none; }} }}
 @keyframes shift {{ 0%,100% {{ background-position: 0% 50%; }} 50% {{ background-position: 100% 50%; }} }}
 @keyframes breathe {{ 0%,100% {{ opacity: .16; }} 50% {{ opacity: .30; }} }}
+@keyframes fade {{ from {{ opacity: 0; }} to {{ opacity: 1; }} }}
 
+/* 减弱动态：保留「淡入」帮理解，去掉位移与循环动画 */
 @media (prefers-reduced-motion: reduce) {{
-    .hero, .kpi, .hero::before, .hero-title, .stButton > button {{ animation: none !important; }}
+    .hero, .kpi {{ animation: fade .45s ease both !important; }}
+    .hero::before, .hero-title, .stButton > button, .stButton > button[kind="primary"] {{ animation: none !important; }}
+    .chip, .kpi, .stButton > button, [data-testid="stFileUploaderDropzone"] {{ transition: none !important; }}
 }}
 </style>
 """
