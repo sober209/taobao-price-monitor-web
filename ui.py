@@ -56,7 +56,8 @@ span[class*="material-symbols"],
 
 /* ---------- 首屏：只有排版层级，没有容器 ---------- */
 .hero {{
-    padding-bottom: 2.6rem; border-bottom: 1px solid var(--line);
+    margin-bottom: 2.5rem; border-bottom: 1px solid var(--line);
+    padding-bottom: 1.8rem;
     animation: enter .34s var(--ease) both;
 }}
 .hero-title {{
@@ -129,7 +130,7 @@ span[class*="material-symbols"],
 [data-testid="stAlertContainer"] p {{ color: var(--muted) !important; }}
 
 /* 主按钮：不拉满整行，居中成一颗药丸 */
-.stButton:has(> button[kind="primary"]) {{ display: flex; justify-content: center; }}
+[data-testid="stButton"]:has(button[kind="primary"]) {{ display: flex; justify-content: center; }}
 .stButton > button[kind="primary"] {{ padding: .68rem 2.1rem; }}
 
 /* ---------- 日报正文：把 Markdown 的默认字号收回来 ---------- */

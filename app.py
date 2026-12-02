@@ -140,7 +140,10 @@ def main() -> None:
         "历史比价必须有两个时间点，所以演示要跑两天。"
     )
 
-    st.caption("或者用你自己的数据：")
+    st.markdown(
+        '<p style="margin:2.6rem 0 .9rem;font-size:.86rem;color:#6E6E73">或者用你自己的数据：</p>',
+        unsafe_allow_html=True,
+    )
     col1, col2 = st.columns(2)
     with col1:
         price_file = st.file_uploader("本次采价表（CSV）", type=["csv"])
