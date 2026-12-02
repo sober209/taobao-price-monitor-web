@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import contextlib
+import csv
 import io
 import os
 import re
@@ -193,6 +194,25 @@ def _count_rows(csv_bytes: bytes) -> int | None:
         return None
     lines = [x for x in text.splitlines() if x.strip()]
     return max(len(lines) - 1, 0) if lines else 0
+
+
+def _decisions_csv(gate: dict) -> bytes:
+    """把漏斗结论导成一张表：可作为依据的在前，被排除的在后，都带原因。"""
+    columns = [
+        ("商品编号", "商品编号"), ("商品标题", "商品标题"),
+        ("竞品编号", "参考商品编号"), ("竞品标题", "参考商品标题"),
+        ("比较类型", "比较类型"), ("比较结果", "比较结果"),
+        ("本商品价", "本商品价格"), ("参考价", "参考价格"),
+        ("差额", "价格差额(本商品-参考)"), ("比例(%)", "差价比例(%)"),
+        ("时间差(小时)", "时间差(小时)"), ("资格", "资格"),
+        ("排除原因", "排除原因"), ("条件说明", "条件说明"),
+    ]
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow([name for name, _ in columns])
+    for row in (gate.get("decisions") or []) + (gate.get("excluded") or []):
+        writer.writerow([row.get(key, "") for _, key in columns])
+    return buffer.getvalue().encode("utf-8-sig")
 
 
 def parse_metrics(report: str) -> dict:
@@ -428,21 +448,30 @@ def main() -> None:
     if result["error"]:
         st.error(f"分析中断：{result['error']}")
 
-    metrics = parse_metrics(result["report"])
-    ui.kpis([
-        ("比价结果", metrics.get("比价结果数", "—"), "条"),
-        ("本轮降价预警", metrics.get("本轮新增降价预警数", "—"), "条"),
-        ("本次有效记录", metrics.get("本次 CSV 有效记录数", "—"), "条"),
-        ("累计采价记录", metrics.get("历史库累计采价记录数", "—"), "条"),
-    ])
-    st.caption(meta_line(result))
-
-    # ---------- 决策层：我的位置 / 本次待办 / 资格明细 ----------
+    # KPI 只认漏斗结论：日报原文里是全量比较，拿它的数字当决策依据会自相矛盾。
     gate = result.get("gate") or {}
     decisions = gate.get("decisions") or []
     excluded = gate.get("excluded") or []
     stats = gate.get("stats") or {}
 
+    if stats:
+        ui.kpis([
+            ("可作为依据", stats.get("可作为依据", 0), "条"),
+            ("仅供参考", stats.get("仅供参考", 0), "条"),
+            ("被排除", stats.get("被排除", 0), "条"),
+            ("本次有效记录", result.get("records_count", "—"), "条"),
+        ])
+    else:
+        metrics = parse_metrics(result["report"])
+        ui.kpis([
+            ("比价结果", metrics.get("比价结果数", "—"), "条"),
+            ("本轮降价预警", metrics.get("本轮新增降价预警数", "—"), "条"),
+            ("本次有效记录", metrics.get("本次 CSV 有效记录数", "—"), "条"),
+            ("累计采价记录", metrics.get("历史库累计采价记录数", "—"), "条"),
+        ])
+    st.caption(meta_line(result))
+
+    # ---------- 决策层：我的位置 / 本次待办 / 资格明细 ----------
     if gate.get("error"):
         st.caption("决策层降级（不影响上面的规则日报）：" + gate["error"])
     elif not my_id:
@@ -505,6 +534,7 @@ def main() -> None:
     idx = 0
 
     with tabs[idx]:  # 日报
+        st.caption("日报是规则的完整输出，包含全部比较。要下结论请以「资格明细」为准。")
         st.markdown(body or "（日报为空，看运行日志）")
     idx += 1
 
@@ -571,6 +601,13 @@ def main() -> None:
                 result["report"].encode("utf-8"),
                 file_name="daily_report.md",
                 mime="text/markdown",
+            )
+        if gate.get("decisions") or gate.get("excluded"):
+            st.download_button(
+                "下载决策明细 CSV（带资格与排除原因）",
+                _decisions_csv(gate),
+                file_name="decision_details.csv",
+                mime="text/csv",
             )
         if result["changes_bytes"]:
             st.download_button(
