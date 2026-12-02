@@ -93,7 +93,12 @@ def run_demo(threshold: float, api_key: str, base_url: str, model: str, my_id: s
     second["log"] = "[第一天 · 12/01]\n" + first["log"] + "\n[第二天 · 12/02]\n" + second["log"]
 
     # 模型只调一次，但把两天的数据一起给它——这是它唯一能讲出「跨天降了 509 元」的方式。
-    hint = analysis.describe(second["gate"], my_id) if second.get("gate") else ""
+    # 已确认的事实直接拼进 report 段，不新增函数参数：线上模块可能被缓存成旧版，
+    # 多一个关键字参数就会在部署环境里直接 TypeError。
+    facts = analysis.describe(second["gate"], my_id) if second.get("gate") else ""
+    report_for_ai = second["report"]
+    if facts:
+        report_for_ai += "\n\n【已确认的事实（程序筛过，只能用这些下结论）】\n" + facts
     ai_text, ai_error = ai_analysis.generate(
         api_key,
         base_url,
@@ -103,8 +108,7 @@ def run_demo(threshold: float, api_key: str, base_url: str, model: str, my_id: s
             ("2026-12-01", ai_analysis.read_rows(day1)),
             ("2026-12-02", ai_analysis.read_rows(day2)),
         ],
-        second["report"],
-        extra=hint,
+        report_for_ai,
     )
     second["ai_text"], second["ai_error"] = ai_text, ai_error
     second["source"] = "内置演示（两天模拟数据）"
