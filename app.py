@@ -554,20 +554,7 @@ def main() -> None:
     card = analysis.decision_card(gate, active_id, economics, min_profit)
     if active_id:
         st.markdown('<p class="row-label">跟价决策</p>', unsafe_allow_html=True)
-        if card["可判定"]:
-            ui.kpis([
-                ("结论", card["结论"], ""),
-                ("建议价", "{:.0f}".format(card["建议价"]), "元"),
-                ("底价", "{:.0f}".format(card["底价"]), "元"),
-                ("跟价后每台", "{:.0f}".format(card["跟价后每台"]), "元"),
-            ])
-            st.caption(
-                "{} 现在每台 {:.0f} 元 → 跟价后每台 {:.0f} 元，少赚 {:.0f} 元/台。".format(
-                    card["原因"], card["当前每台"], card["跟价后每台"], card["当前每台"] - card["跟价后每台"]
-                )
-            )
-        else:
-            st.caption("还不能判定：" + card["原因"])
+        ui.decision_card(card)
 
     todos = analysis.todo_items(decisions, active_id)
     if todos:

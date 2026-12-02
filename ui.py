@@ -141,6 +141,39 @@ span[class*="material-symbols"],
 
 hr {{ border: none; border-top: 1px solid var(--line); }}
 
+/* ---------- 决策卡：整页唯一有重量的元素 ---------- */
+.decision {{
+    display: grid; grid-template-columns: 1fr auto; gap: 1.5rem 2.2rem; align-items: start;
+    padding: 1.55rem 1.7rem; margin: .3rem 0 .7rem;
+    border: 1px solid var(--line); border-radius: 18px; background: #fff;
+    box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 10px 28px rgba(0,0,0,.05);
+    animation: enter .34s var(--ease) both;
+}}
+.decision.pass {{ border-color: rgba(29,122,62,.28); }}
+.decision.hold {{ border-color: rgba(178,80,0,.30); }}
+.d-head {{ display: flex; align-items: center; justify-content: space-between; gap: 1rem; }}
+.d-verdict {{ font-size: .76rem; letter-spacing: .07em; color: var(--muted); text-transform: uppercase; }}
+.pill {{ display: inline-flex; align-items: center; padding: .22rem .62rem; border-radius: 999px;
+         font-size: .78rem; font-weight: 600; letter-spacing: .01em; }}
+.pill-pass {{ background: rgba(29,122,62,.12); color: #1D7A3E; }}
+.pill-hold {{ background: rgba(178,80,0,.13); color: #B25000; }}
+.d-price {{ font-variant-numeric: tabular-nums; font-size: 3.1rem; line-height: 1;
+            letter-spacing: -.032em; font-weight: 600; margin: .55rem 0 .35rem; }}
+.d-price small {{ font-size: 1.05rem; font-weight: 500; color: var(--muted);
+                  margin-left: .38rem; letter-spacing: 0; }}
+.d-note {{ font-size: .86rem; color: var(--muted); line-height: 1.62; margin: 0; max-width: 34em; }}
+.d-facts {{ display: grid; gap: .55rem; min-width: 11rem; }}
+.fact {{ display: flex; justify-content: space-between; gap: 1rem; font-size: .85rem;
+         padding-bottom: .55rem; border-bottom: 1px solid var(--line); }}
+.fact:last-child {{ border-bottom: 0; padding-bottom: 0; }}
+.fact b {{ font-variant-numeric: tabular-nums; font-weight: 600; }}
+.num-down {{ color: #1D7A3E; }}
+.num-up {{ color: #D70015; }}
+@media (max-width: 640px) {{
+    .decision {{ grid-template-columns: 1fr; }}
+    .d-price {{ font-size: 2.6rem; }}
+}}
+
 /* ---------- 一个动效时刻，就这一个 ---------- */
 @keyframes enter {{
     from {{ opacity: 0; transform: translateY(8px); }}
@@ -180,3 +213,53 @@ def kpis(items: list[tuple[str, str, str]]) -> None:
         for label, value, unit in items
     )
     st.markdown(f'<div class="kpi-grid">{cells}</div>', unsafe_allow_html=True)
+
+
+def decision_card(card: dict) -> None:
+    """跟价决策卡：与 showcase 同一套语汇（结论 pill + 大数字 + 右侧事实列）。"""
+    import html as _html
+
+    ok = bool(card.get("可判定"))
+    hold = ok and str(card.get("结论", "")) == "不跟"
+    cls = "hold" if hold else "pass"
+    pill_cls = "pill-hold" if hold else "pill-pass"
+
+    if ok:
+        head = f'<span class="pill {pill_cls}">{_html.escape(str(card["结论"]))}</span>'
+        price = "{:,.0f}<small>元</small>".format(card["建议价"])
+    else:
+        head = '<span class="pill pill-hold">不能判定</span>'
+        price = "—"
+
+    note = _html.escape(str(card.get("原因", "")))
+
+    if ok:
+        save = card["当前每台"] - card["跟价后每台"]
+        facts = [
+            ("我的价", "{:,.0f}".format(card["我的价"]), ""),
+            ("底价", "{:,.0f}".format(card["底价"]), ""),
+            ("跟价后每台", "{:,.0f}".format(card["跟价后每台"]), "num-down"),
+            ("比现在少赚" if save >= 0 else "比现在多赚", "{:,.0f}".format(abs(save)), "num-up"),
+        ]
+        facts_html = "".join(
+            f'<div class="fact"><span>{k}</span><b class="{c}">{v}</b></div>' for k, v, c in facts
+        )
+    else:
+        facts_html = (
+            '<div class="fact"><span>成本</span><b>未提供</b></div>'
+            '<div class="fact"><span>库存</span><b>未提供</b></div>'
+        )
+
+    st.markdown(
+        f"""
+        <div class="decision {cls}">
+          <div>
+            <div class="d-head"><span class="d-verdict">本轮结论</span>{head}</div>
+            <div class="d-price">{price}</div>
+            <p class="d-note">{note}</p>
+          </div>
+          <div class="d-facts">{facts_html}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
