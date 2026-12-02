@@ -214,7 +214,7 @@ def _remembered() -> dict:
     keep = _param("keep") == "1"
     if _param("key"):
         try:
-            st.query_params.pop("key", None)
+            del st.query_params["key"]
         except Exception:  # noqa: BLE001
             pass
     return {
@@ -231,16 +231,13 @@ def _persist(keep: bool, base: str, model: str) -> None:
     只有使用者主动勾选，才允许出现 `?base=…&model=…`。
     """
     try:
-        if _param("key"):  # 历史遗留的密钥参数，任何时候都抹掉
-            st.query_params.pop("key", None)
-
         if not keep:
-            dropped = False
-            for k in ("keep", "base", "model"):
-                if _param(k):
-                    st.query_params.pop(k, None)
-                    dropped = True
+            if any(_param(k) for k in ("keep", "base", "model", "key")):
+                st.query_params.clear()
             return
+
+        if _param("key"):  # 历史遗留的密钥参数，任何时候都抹掉
+            del st.query_params["key"]
 
         want = {
             "keep": "1",

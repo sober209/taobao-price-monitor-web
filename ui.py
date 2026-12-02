@@ -163,6 +163,7 @@ def hero(title: str, subtitle: str) -> None:
     st.markdown(
         f"""
         <div class="hero">
+          <!-- build:v0.3 -->
           <div class="hero-title">{title}</div>
           <p class="hero-sub">{subtitle}</p>
         </div>
