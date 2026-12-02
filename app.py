@@ -105,6 +105,24 @@ def parse_metrics(report: str) -> dict:
     return {k.strip(): v for k, v in found}
 
 
+def split_ai_part(report: str) -> tuple[str, str]:
+    """把日报拆成（主体, 大模型分析正文）。没调用成功时正文为空。"""
+    marker = "## 大模型分析"
+    if marker not in report:
+        return report, ""
+    head, tail = report.split(marker, 1)
+    body, sep, rest = tail.partition("\n## ")
+    return (head + sep + rest).strip(), body.strip()
+
+
+def ai_failure(log: str) -> str:
+    """从原始输出里摘出模型调用失败的原因，给用户看的那一句。"""
+    marker = "大模型分析未成功："
+    if marker in log:
+        return log.split(marker, 1)[1].split("\n继续保留")[0].strip()
+    return ""
+
+
 def main() -> None:
     ui.inject()
     ui.hero(
@@ -182,19 +200,38 @@ def main() -> None:
         ("累计采价记录", metrics.get("历史库累计采价记录数", "—"), "条"),
     ])
 
-    tab1, tab2, tab3 = st.tabs(["日报", "运行日志", "下载"])
-
-    with tab1:
-        if result["report"]:
-            st.markdown(result["report"])
+    body, ai_text = split_ai_part(result["report"])
+    reason = ai_failure(result["log"])
+    if api_key.strip() and not ai_text:
+        msg = "大模型这次没有返回结果，下面显示的是**本地规则版**。"
+        if reason:
+            msg += f"\n\n原因：{reason}"
         else:
-            st.info("没有生成日报，看「运行日志」里的提示。")
+            msg += "\n\n按「运行日志」标签页查看原始输出。"
+        st.warning(msg)
+    elif api_key.strip() and ai_text:
+        st.success("大模型分析已生成，见「大模型分析」标签页。")
 
-    with tab2:
+    labels = ["日报"] + (["大模型分析"] if ai_text else []) + ["运行日志", "下载"]
+    tabs = st.tabs(labels)
+    idx = 0
+
+    with tabs[idx]:  # 日报
+        st.markdown(body or "（日报为空，看运行日志）")
+    idx += 1
+
+    if ai_text:
+        with tabs[idx]:  # 大模型分析
+            st.markdown(ai_text)
+            st.caption("这段由模型基于本次数据生成；数字与结论仍以「运行日志」里的规则计算为准。")
+        idx += 1
+
+    with tabs[idx]:  # 运行日志
         st.caption("这段是程序原始输出，出问题时先看这里——它比报错信息有用。")
         st.code(result["log"] or "（无输出）", language="text")
+    idx += 1
 
-    with tab3:
+    with tabs[idx]:  # 下载
         if result["report"]:
             st.download_button(
                 "下载日报 Markdown",
