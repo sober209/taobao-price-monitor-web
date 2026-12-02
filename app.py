@@ -19,7 +19,12 @@ import streamlit as st
 
 import monitor as tb
 
-st.set_page_config(page_title="淘宝竞品价格监控", page_icon="📉", layout="wide")
+st.set_page_config(
+    page_title="淘宝竞品价格监控 · 姚鸿韬",
+    page_icon="📉",
+    layout="wide",
+    initial_sidebar_state="collapsed",  # HR 打开先看到主界面，参数收起来
+)
 
 
 def _secret(key: str, default: str = "") -> str:
@@ -94,6 +99,9 @@ def run_analysis(
 
 def main() -> None:
     st.title("📉 淘宝手机竞品价格监控")
+    st.caption(
+        "姚鸿韬 · 2027 届本科 · 数学与应用数学 · 求职方向：AI 应用开发 / Python 开发实习（广州）"
+    )
     st.caption(
         "上传一次采价表，自动做「同商品历史比价 + 同档位竞品横比 + 降价预警 + 日报」。"
         "价格数据全程在本机处理，不上传第三方。"
