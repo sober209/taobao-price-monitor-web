@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import tempfile
 from pathlib import Path
 
 import streamlit as st
 
 import monitor as tb
+import ui
 
 st.set_page_config(
     page_title="淘宝竞品价格监控 · 姚鸿韬",
@@ -97,14 +99,20 @@ def run_analysis(
     }
 
 
+def parse_metrics(report: str) -> dict:
+    """从日报头部的 bullet 里取数字，用来渲染 KPI 卡片。"""
+    found = re.findall(r"^-\s*([^：\n]+)：\s*(\d+)\s*$", report, flags=re.MULTILINE)
+    return {k.strip(): v for k, v in found}
+
+
 def main() -> None:
-    st.title("📉 淘宝手机竞品价格监控")
-    st.caption(
-        "姚鸿韬 · 2027 届本科 · 数学与应用数学 · 求职方向：AI 应用开发 / Python 开发实习（广州）"
-    )
-    st.caption(
-        "上传一次采价表，自动做「同商品历史比价 + 同档位竞品横比 + 降价预警 + 日报」。"
-        "价格数据全程在本机处理，不上传第三方。"
+    ui.inject()
+    ui.hero(
+        "淘宝手机竞品价格监控",
+        "把一次采价变成决策：同商品跨天比价、同档位竞品横比、降价自动预警、日报一键导出。"
+        "价格数据全程在页面内处理，不上传第三方。",
+        "姚鸿韬 · 2027 届本科 · 数学与应用数学 · 求职方向：AI 应用开发 / Python 开发实习（广州）",
+        ["Python", "SQLite", "Streamlit", "规则引擎 + LLM 降级", "可插拔数据源"],
     )
 
     with st.sidebar:
@@ -164,6 +172,14 @@ def main() -> None:
 
     if result["error"]:
         st.error(f"分析中断：{result['error']}")
+
+    metrics = parse_metrics(result["report"])
+    ui.kpis([
+        ("比价结果", metrics.get("比价结果数", "—"), "条"),
+        ("本轮降价预警", metrics.get("本轮新增降价预警数", "—"), "条"),
+        ("本次有效记录", metrics.get("本次 CSV 有效记录数", "—"), "条"),
+        ("累计采价记录", metrics.get("历史库累计采价记录数", "—"), "条"),
+    ])
 
     tab1, tab2, tab3 = st.tabs(["日报", "运行日志", "下载"])
 
