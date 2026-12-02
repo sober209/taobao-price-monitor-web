@@ -56,22 +56,18 @@ span[class*="material-symbols"],
 
 /* ---------- 首屏：只有排版层级，没有容器 ---------- */
 .hero {{
-    margin-bottom: 2.5rem; border-bottom: 1px solid var(--line);
-    padding-bottom: 1.8rem;
+    margin-bottom: 2.4rem; border-bottom: 1px solid var(--line);
+    padding-bottom: 1.6rem;
     animation: enter .34s var(--ease) both;
 }}
 .hero-title {{
-    font-size: 2.85rem; font-weight: 600; letter-spacing: -.032em; line-height: 1.07;
-    margin: 0 0 .85rem 0; color: var(--ink);
+    font-size: 2.55rem; font-weight: 600; letter-spacing: -.033em; line-height: 1.1;
+    margin: 0 0 .7rem 0; color: var(--ink);
 }}
 .hero-sub {{
-    font-size: 1.05rem; line-height: 1.62; color: var(--muted);
-    margin: 0 0 1.1rem 0; max-width: 34em;
+    font-size: 1.02rem; line-height: 1.7; color: var(--muted);
+    margin: 0; max-width: 32em;
 }}
-.hero-meta {{ font-size: .86rem; color: var(--muted); letter-spacing: .005em; }}
-.chip-row {{ display: flex; gap: .55rem; flex-wrap: wrap; margin-top: 1.15rem; }}
-.chip {{ font-size: .78rem; color: var(--muted); }}
-.chip + .chip::before {{ content: "·"; margin-right: .55rem; color: rgba(0,0,0,.22); }}
 
 /* ---------- 指标：用细线和排版分区，不用卡片 ---------- */
 .kpi-grid {{
@@ -158,15 +154,13 @@ def inject() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
 
 
-def hero(title: str, subtitle: str, meta: str, chips: list[str]) -> None:
-    chips_html = "".join(f'<span class="chip">{c}</span>' for c in chips)
+def hero(title: str, subtitle: str) -> None:
+    """首屏只留两行字：标题 + 一句说明。不放大段描述、不放个人信息。"""
     st.markdown(
         f"""
         <div class="hero">
           <div class="hero-title">{title}</div>
           <p class="hero-sub">{subtitle}</p>
-          <div class="hero-meta">{meta}</div>
-          <div class="chip-row">{chips_html}</div>
         </div>
         """,
         unsafe_allow_html=True,
