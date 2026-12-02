@@ -207,10 +207,9 @@ def main() -> None:
                 threshold, api_key.strip(), base_url.strip(), model.strip()
             )
         st.session_state["result"] = result
-    st.caption("演示内置两天的模拟数据，能同时看到跨天降价和竞品价差。")
 
     st.markdown(
-        '<p style="margin:2.6rem 0 .9rem;font-size:.86rem;color:#6E6E73">或者用你自己的数据：</p>',
+        '<p class="row-label">或用自己的采价表</p>',
         unsafe_allow_html=True,
     )
     col1, col2 = st.columns(2)
@@ -219,7 +218,7 @@ def main() -> None:
     with col2:
         db_file = st.file_uploader("历史库（.db，可选）", type=["db", "sqlite"])
 
-    if st.button("分析我上传的数据", use_container_width=True):
+    if st.button("分析上传的数据"):
         if price_file is None:
             st.warning("先上传本次采价表 CSV，或点上面的「一键演示」。")
         else:
@@ -246,7 +245,6 @@ def main() -> None:
 
     result = st.session_state.get("result")
     if not result:
-        st.info("点上面的「一键演示」最快；也可以上传自己的 CSV。")
         return
 
     if result["error"]:

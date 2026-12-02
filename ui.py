@@ -68,6 +68,10 @@ span[class*="material-symbols"],
     font-size: 1.02rem; line-height: 1.7; color: var(--muted);
     margin: 0; max-width: 32em;
 }}
+.row-label {{
+    margin: 3.2rem 0 1.1rem 0; font-size: .82rem; letter-spacing: .06em;
+    color: #86868B; font-weight: 400;
+}}
 
 /* ---------- 指标：用细线和排版分区，不用卡片 ---------- */
 .kpi-grid {{
