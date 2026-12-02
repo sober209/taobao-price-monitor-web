@@ -356,7 +356,7 @@ def _basis_text(row: dict) -> str:
     return "，".join(bits)
 
 
-def describe(gate_result: dict, my_id: str) -> str:
+def describe(gate_result: dict, my_id: str, economics: dict | None = None) -> str:
     """给 AI 的一段事实说明：只用可决策的数据，明确哪些被排除。"""
     stats = gate_result["stats"]
     lines = [
@@ -381,6 +381,44 @@ def describe(gate_result: dict, my_id: str) -> str:
             )
         elif pos:
             lines.append("我经营的商品 {}：本次没有可作为依据的可比竞品。".format(my_id))
+
+        # 成本与库存：有就给具体价位，没有就明确说「只能给方向」
+        info = {}
+        if economics and pos:
+            info = economics.get((my_id, str(pos.get("采集时间", "")).strip()), {}) or {}
+            if not info.get("成本价"):
+                info = next(
+                    (
+                        value
+                        for key, value in economics.items()
+                        if key[0] == my_id and value.get("成本价")
+                    ),
+                    {},
+                )
+        cost = (info or {}).get("成本价")
+        stock = (info or {}).get("库存")
+        if pos and pos.get("我的价"):
+            if cost:
+                margin = (pos["我的价"] - cost) / pos["我的价"] * 100
+                lines.append(
+                    "我的成本 {} 元，按当前价 {} 元算毛利 {:.1f}%（每台 {} 元）。".format(
+                        "{:.2f}".format(cost), "{:.2f}".format(pos["我的价"]), margin,
+                        "{:.2f}".format(pos["我的价"] - cost),
+                    )
+                )
+                rival = pos.get("最低可比竞品价")
+                if rival:
+                    drop = pos["我的价"] - rival
+                    floor_margin = (rival - cost) / rival * 100 if rival else 0.0
+                    lines.append(
+                        "如果跟到竞品价 {} 元（降 {:.2f} 元），毛利会变成 {:.1f}%；低于成本就不要再跟。".format(
+                            "{:.2f}".format(rival), drop, floor_margin
+                        )
+                    )
+                if stock is not None:
+                    lines.append("我的库存 {} 台。".format(stock))
+            else:
+                lines.append("我这次没有提供成本价和库存，所以只能给方向性建议，给不出具体降到多少、能撑几天。")
     if gate_result["excluded"]:
         reasons = {}
         for row in gate_result["excluded"]:

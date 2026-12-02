@@ -96,7 +96,7 @@ def run_demo(threshold: float, api_key: str, base_url: str, model: str, my_id: s
     # 模型只调一次，但把两天的数据一起给它——这是它唯一能讲出「跨天降了 509 元」的方式。
     # 已确认的事实直接拼进 report 段，不新增函数参数：线上模块可能被缓存成旧版，
     # 多一个关键字参数就会在部署环境里直接 TypeError。
-    facts = analysis.describe(second["gate"], my_id) if second.get("gate") else ""
+    facts = analysis.describe(second["gate"], my_id, preflight.economics(day2)) if second.get("gate") else ""
     report_for_ai = second["report"]
     if facts:
         report_for_ai += "\n\n【已确认的事实（程序筛过，只能用这些下结论）】\n" + facts
@@ -170,10 +170,12 @@ def run_analysis(
         gate = {"basis": "—", "decisions": [], "excluded": [], "stats": {}, "error": f"{type(exc).__name__}: {exc}"}
         records_count = 0
 
+    economics = preflight.economics(csv_bytes)
     return {
         "log": log.getvalue(),
         "report": report,
         "error": error,
+        "economics": economics,
         "changes_bytes": changes.read_bytes() if changes.exists() else b"",
         "db_bytes": db_path.read_bytes() if db_path.exists() else b"",
         "rows_total": _count_rows(csv_bytes),
@@ -429,13 +431,21 @@ def main() -> None:
                     my_id,
                     window,
                 )
+                facts = (
+                    analysis.describe(result["gate"], my_id, result.get("economics"))
+                    if result.get("gate")
+                    else ""
+                )
+                report_for_ai = result["report"]
+                if facts:
+                    report_for_ai += "\n\n【已确认的事实（程序筛过，只能用这些下结论）】\n" + facts
                 ai_text, ai_error = ai_analysis.generate(
                     api_key.strip(),
                     base_url.strip(),
                     model.strip(),
                     threshold,
                     [("本次", ai_analysis.read_rows(price_file.getvalue()))],
-                    result["report"],
+                    report_for_ai,
                 )
                 result["ai_text"], result["ai_error"] = ai_text, ai_error
                 result["source"] = f"上传文件：{price_file.name}"
@@ -507,6 +517,25 @@ def main() -> None:
             )
             if note:
                 st.caption("渠道/备注差异（只作提示，不影响可比性）：" + note)
+
+    # 成本与库存：有就换算毛利，没有就明说——这决定 AI 能不能给具体价位。
+    eco_index = result.get("economics") or {}
+    eco = None
+    if pos and my_id:
+        eco = eco_index.get((my_id, str(pos.get("采集时间", "")).strip()))
+        if not (eco or {}).get("成本价"):
+            eco = next((v for k, v in eco_index.items() if k[0] == my_id and v.get("成本价")), None)
+    if pos and eco and eco.get("成本价") and pos.get("我的价"):
+        cost = eco["成本价"]
+        margin = (pos["我的价"] - cost) / pos["我的价"] * 100
+        stock = eco.get("库存")
+        st.caption(
+            "成本 {:.2f} 元 → 毛利 {:.1f}%（每台 {:.2f} 元）{}".format(
+                cost, margin, pos["我的价"] - cost, "；库存 {} 台".format(stock) if stock is not None else ""
+            )
+        )
+    elif pos:
+        st.caption("这份表没填「成本价 / 库存」，所以只能给方向性建议，给不出「降到多少还有毛利」。")
 
     todos = analysis.todo_items(decisions, my_id)
     if todos:

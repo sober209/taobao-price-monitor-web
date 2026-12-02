@@ -1,3 +1,3 @@
-商品编号,商品标题,手机型号,商品规格,商品价格,价格类型,商品链接,采集时间,数据来源,备注,竞品分组
-001,Apple iPhone 17 Pro 256GB 深空黑 官方旗舰店,iPhone 17 Pro,256GB,9490,到手价,https://item.taobao.com/item.htm?id=demo001,2026-12-02 09:00,模拟数据,官方店·直播间券后,旗舰机
-002,Apple iPhone 17 Pro 256GB 深空黑 授权专营,iPhone 17 Pro,256GB,9399,到手价,https://item.taobao.com/item.htm?id=demo002,2026-12-02 09:00,模拟数据,第三方店·满减后,旗舰机
+商品编号,商品标题,手机型号,商品规格,商品价格,价格类型,商品链接,采集时间,数据来源,备注,竞品分组,成本价,库存
+001,Apple iPhone 17 Pro 256GB 深空黑 官方旗舰店,iPhone 17 Pro,256GB,9490,到手价,https://item.taobao.com/item.htm?id=demo001,2026-12-02 09:00,模拟数据,官方店·直播间券后,旗舰机,8600,40
+002,Apple iPhone 17 Pro 256GB 深空黑 授权专营,iPhone 17 Pro,256GB,9399,到手价,https://item.taobao.com/item.htm?id=demo002,2026-12-02 09:00,模拟数据,第三方店·满减后,旗舰机,9100,120

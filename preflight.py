@@ -17,7 +17,11 @@ import monitor
 REQUIRED_FIELDS = ["商品编号", "商品价格", "采集时间", "手机型号", "商品规格", "价格类型"]
 
 # 可以缺、但会让比较变弱的字段
-OPTIONAL_FIELDS = ["商品标题", "商品链接", "数据来源", "备注", "竞品分组"]
+OPTIONAL_FIELDS = ["商品标题", "商品链接", "数据来源", "备注", "竞品分组", "成本价", "库存"]
+
+# 这两列不进 monitor 的识别范围（它只认自己那套字段），由预检单独读，
+# 用来把「建议降价」变成「降到多少还有毛利」。
+ECONOMIC_FIELDS = ["成本价", "库存"]
 
 MAX_ISSUES = 50
 
@@ -34,6 +38,8 @@ TEMPLATE_ROWS = [
         "数据来源": "人工采价",
         "备注": "官方旗舰店，直播间券后",
         "竞品分组": "iPhone17Pro-256",
+        "成本价": "8600.00",
+        "库存": "40",
     },
     {
         "商品编号": "002",
@@ -47,6 +53,8 @@ TEMPLATE_ROWS = [
         "数据来源": "人工采价",
         "备注": "授权专营店，满减后",
         "竞品分组": "iPhone17Pro-256",
+        "成本价": "9100.00",
+        "库存": "120",
     },
 ]
 
@@ -173,12 +181,57 @@ def inspect_csv(raw: bytes) -> Preflight:
 
 def template_csv() -> bytes:
     """给用户一份能直接填的模板（Excel 友好：UTF-8 带 BOM）。"""
+    fields = list(monitor.FIELDS) + ECONOMIC_FIELDS
     buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=monitor.FIELDS, lineterminator="\r\n")
+    writer = csv.DictWriter(buffer, fieldnames=fields, lineterminator="\r\n")
     writer.writeheader()
     for row in TEMPLATE_ROWS:
-        writer.writerow(row)
+        writer.writerow({name: row.get(name, "") for name in fields})
     return buffer.getvalue().encode("utf-8-sig")
+
+
+def economics(raw: bytes) -> dict[tuple[str, str], dict]:
+    """单独读「成本价 / 库存」两列，按 (商品编号, 采集时间) 索引。
+
+    monitor.py 不认识这两列，所以这里直接从原始 CSV 取，不动它一行代码。
+    """
+    rows, _ = _rows_of(raw)
+    if not rows:
+        return {}
+    header_line = 0
+    for i, row in enumerate(rows):
+        if "商品编号" in row:
+            header_line = i
+            break
+    header = [cell.strip() for cell in rows[header_line]]
+    if "成本价" not in header and "库存" not in header:
+        return {}
+    pos = {name: header.index(name) for name in header if name in ("商品编号", "采集时间", "成本价", "库存")}
+    result: dict[tuple[str, str], dict] = {}
+    for row in rows[header_line + 1 :]:
+        if not any(cell.strip() for cell in row):
+            continue
+        pid = row[pos["商品编号"]].strip() if "商品编号" in pos and pos["商品编号"] < len(row) else ""
+        moment = row[pos["采集时间"]].strip() if "采集时间" in pos and pos["采集时间"] < len(row) else ""
+        if not pid or not moment:
+            continue
+        info: dict = {"成本价": None, "库存": None}
+        if "成本价" in pos and pos["成本价"] < len(row):
+            text = row[pos["成本价"]].strip().replace(",", "")
+            try:
+                value = float(text)
+                if math.isfinite(value) and value > 0:
+                    info["成本价"] = value
+            except ValueError:
+                pass
+        if "库存" in pos and pos["库存"] < len(row):
+            text = row[pos["库存"]].strip().replace(",", "")
+            try:
+                info["库存"] = int(float(text))
+            except ValueError:
+                pass
+        result[(pid, moment)] = info
+    return result
 
 
 def template_readme() -> str:
@@ -186,6 +239,9 @@ def template_readme() -> str:
         [
             "必填列：" + "、".join(REQUIRED_FIELDS),
             "选填列：" + "、".join(OPTIONAL_FIELDS),
+            "",
+            "「成本价」和「库存」填了，AI 才会给具体价位建议（比如降到多少还有毛利）；",
+            "不填也能跑，但建议只会是方向性的。",
             "",
             "三个最容易出错的地方：",
             "1. 采集时间必须是这个格式：2026-12-01 09:00（不是 12/1，也不要只写日期）。",

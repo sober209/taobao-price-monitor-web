@@ -183,6 +183,18 @@ def run_regression_tests() -> None:
     check("换一批（空的）重跑时不再标本批包含", all(not r.get("本批包含") for r in reuse["decisions"] + reuse["excluded"]))
     check("首次入库只在最早那条为真", any(r.get("首次入库") for r in g3["decisions"] + g3["excluded"]))
 
+    # 6) 成本/库存：有就给毛利，没有就明说「只能给方向」
+    eco_csv = (
+        ",".join(list(monitor.FIELDS) + ["成本价", "库存"]) + "\n"
+        "A,商品A,iPhone 17 Pro,256G,1000,到手价,http://x,2026-12-02 09:00,人工,,手机,800,30\n"
+    ).encode("utf-8-sig")
+    eco = preflight.economics(eco_csv)
+    check("成本价与库存被读出来", eco.get(("A", "2026-12-02 09:00"), {}).get("成本价") == 800.0, str(eco))
+    text_with = analysis.describe(g3, "A", eco)
+    check("有成本时给出毛利", "毛利" in text_with, text_with[:200])
+    text_without = analysis.describe(g3, "A", {})
+    check("没有成本时明说只能给方向", "方向性建议" in text_without, text_without[:200])
+
 
 if __name__ == "__main__":
     run_preflight_tests()
