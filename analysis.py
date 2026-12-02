@@ -117,9 +117,9 @@ def orient(result: dict, my_id: str) -> dict:
     if price == ref:
         status = "竞品价格相同"
     elif price < ref:
-        status = "本商品比参考竞品便宜 {:.2f} 元".format(ref - price)
+        status = "本商品比参考竞品便宜 {:,.0f} 元".format(ref - price)
     else:
-        status = "本商品比参考竞品贵 {:.2f} 元".format(price - ref)
+        status = "本商品比参考竞品贵 {:,.0f} 元".format(price - ref)
     flipped = dict(result)
     flipped.update(
         {
@@ -426,7 +426,7 @@ def decision_card(gate_result: dict, my_id: str, economics: dict | None = None, 
         card["建议价"] = rival
         card["跟价后每台"] = rival - cost
         card["跟价后毛利率"] = (rival - cost) / rival * 100 if rival else None
-        card["原因"] = "跟到竞品价仍高于底价（成本 {} + 最低每台利润 {:.2f}）。".format(
+        card["原因"] = "跟到竞品价仍高于底价（成本 {} + 最低每台利润 {:,.0f}）。".format(
             "{:.2f}".format(cost), float(min_profit or 0)
         )
     else:
@@ -434,7 +434,7 @@ def decision_card(gate_result: dict, my_id: str, economics: dict | None = None, 
         card["建议价"] = floor
         card["跟价后每台"] = floor - cost
         card["跟价后毛利率"] = (floor - cost) / floor * 100 if floor else None
-        card["原因"] = "跟到竞品价会低于底价，最多只能降到 {:.2f} 元。".format(floor)
+        card["原因"] = "跟到竞品价会低于底价，最多只能降到 {:,.0f} 元。".format(floor)
     return card
 
 

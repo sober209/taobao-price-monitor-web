@@ -543,7 +543,7 @@ def main() -> None:
         margin = (pos["我的价"] - cost) / pos["我的价"] * 100
         stock = eco.get("库存")
         st.caption(
-            "成本 {:.2f} 元 → 毛利 {:.1f}%（每台 {:.2f} 元）{}".format(
+            "成本 {:,.0f} 元 → 毛利 {:.1f}%（每台 {:,.0f} 元）{}".format(
                 cost, margin, pos["我的价"] - cost, "；库存 {} 台".format(stock) if stock is not None else ""
             )
         )
