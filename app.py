@@ -184,7 +184,7 @@ def meta_line(result: dict) -> str:
     total = result.get("rows_total")
     parts = [
         f"数据来源：{result.get('source', '—')}",
-        f"采集时间：{generated}",
+        f"生成时间：{generated}",
         f"有效记录：{valid}/{total if total is not None else '—'}",
     ]
     if isinstance(total, int) and str(valid).isdigit():
