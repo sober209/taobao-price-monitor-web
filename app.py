@@ -18,6 +18,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import ai_analysis
 import monitor as tb
 import ui
 
@@ -52,6 +53,20 @@ def run_demo(threshold: float, api_key: str, base_url: str, model: str) -> dict:
         day2, "demo_day2.csv", first["db_bytes"], threshold, api_key, base_url, model
     )
     second["log"] = "[第一天 · 12/01]\n" + first["log"] + "\n[第二天 · 12/02]\n" + second["log"]
+
+    # 模型只调一次，但把两天的数据一起给它——这是它唯一能讲出「跨天降了 509 元」的方式。
+    ai_text, ai_error = ai_analysis.generate(
+        api_key,
+        base_url,
+        model,
+        threshold,
+        [
+            ("2026-12-01", ai_analysis.read_rows(day1)),
+            ("2026-12-02", ai_analysis.read_rows(day2)),
+        ],
+        second["report"],
+    )
+    second["ai_text"], second["ai_error"] = ai_text, ai_error
     return second
 
 
@@ -76,7 +91,9 @@ def run_analysis(
     # 把模块级的输出路径改到临时目录，避免污染原项目目录
     tb.BASE_DIR = work
     tb.CHANGE_FILE = work / "taobao_price_changes.csv"
-    tb.AI_CONFIG.update(api_key=api_key, base_url=base_url, model=model)
+    # 只让 monitor 负责算：模型调用挪到 ai_analysis，那里能拿到阈值和两天的数据。
+    # 这样 monitor.py 一行不改，也避免「规则 + 模型」糊在一个函数里。
+    tb.AI_CONFIG.update(api_key="", base_url="", model="")
 
     log = io.StringIO()
     error = ""
@@ -103,24 +120,6 @@ def parse_metrics(report: str) -> dict:
     """从日报头部的 bullet 里取数字，用来渲染 KPI 卡片。"""
     found = re.findall(r"^-\s*([^：\n]+)：\s*(\d+)\s*$", report, flags=re.MULTILINE)
     return {k.strip(): v for k, v in found}
-
-
-def split_ai_part(report: str) -> tuple[str, str]:
-    """把日报拆成（主体, 大模型分析正文）。没调用成功时正文为空。"""
-    marker = "## 大模型分析"
-    if marker not in report:
-        return report, ""
-    head, tail = report.split(marker, 1)
-    body, sep, rest = tail.partition("\n## ")
-    return (head + sep + rest).strip(), body.strip()
-
-
-def ai_failure(log: str) -> str:
-    """从原始输出里摘出模型调用失败的原因，给用户看的那一句。"""
-    marker = "大模型分析未成功："
-    if marker in log:
-        return log.split(marker, 1)[1].split("\n继续保留")[0].strip()
-    return ""
 
 
 def main() -> None:
@@ -182,6 +181,15 @@ def main() -> None:
                     base_url.strip(),
                     model.strip(),
                 )
+                ai_text, ai_error = ai_analysis.generate(
+                    api_key.strip(),
+                    base_url.strip(),
+                    model.strip(),
+                    threshold,
+                    [("本次", ai_analysis.read_rows(price_file.getvalue()))],
+                    result["report"],
+                )
+                result["ai_text"], result["ai_error"] = ai_text, ai_error
             st.session_state["result"] = result
 
     result = st.session_state.get("result")
@@ -200,14 +208,13 @@ def main() -> None:
         ("累计采价记录", metrics.get("历史库累计采价记录数", "—"), "条"),
     ])
 
-    body, ai_text = split_ai_part(result["report"])
-    reason = ai_failure(result["log"])
+    body = result["report"]
+    ai_text = result.get("ai_text", "")
+    reason = result.get("ai_error", "")
     if api_key.strip() and not ai_text:
         msg = "大模型这次没有返回结果，下面显示的是**本地规则版**。"
         if reason:
             msg += f"\n\n原因：{reason}"
-        else:
-            msg += "\n\n按「运行日志」标签页查看原始输出。"
         st.warning(msg)
     elif api_key.strip() and ai_text:
         st.success("大模型分析已生成，见「大模型分析」标签页。")
