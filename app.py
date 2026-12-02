@@ -288,7 +288,7 @@ def main() -> None:
             st.caption("这个地址不在白名单里，已回落到默认服务商。")
         if keep:
             st.caption("发给别人时用这个干净链接（现在网址里已经没有 Key 了）：")
-            st.code("https://taobao-price-monitor-web-bdv264iczqbeqklcdtfnem.streamlit.app/", language=None)
+            st.code("https://taobao-price-monitor.streamlit.app/", language=None)
         if st.button("清除已保存的设置", use_container_width=True):
             for k in ("keep", "key", "base", "model"):
                 st.query_params.pop(k, None)
